@@ -1,82 +1,120 @@
 <div align="center">
 
-<img src="src-tauri/icons/icon.png" alt="MacMoji Icon" width="96" height="96" />
+<img src="docs/banner.png" alt="MacMoji — Focus-free macOS emoji picker for Windows 10 & 11" width="100%" />
 
-# MacMoji
+<br /><br />
 
-**A fast, native macOS-style Emoji Picker for Windows 10 & 11.**
+<a href="https://github.com/xAbdoAT/MacMoji/releases/latest">
+  <img src="https://img.shields.io/github/v/release/xAbdoAT/MacMoji?style=flat-square&label=Release&color=0a84ff&labelColor=1c1d22" alt="Latest Release" />
+</a>
+<img src="https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011%20(x64)-1c1d22?style=flat-square&labelColor=121317" alt="Windows 10 and 11" />
+<img src="https://img.shields.io/badge/Stack-Tauri%20v2%20%C2%B7%20Rust%20%C2%B7%20TypeScript-1c1d22?style=flat-square&labelColor=121317" alt="Tauri v2 Rust TypeScript" />
+<a href="LICENSE">
+  <img src="https://img.shields.io/badge/License-MIT-1c1d22?style=flat-square&labelColor=121317" alt="MIT License" />
+</a>
 
-Built with **Tauri v2**, **Rust**, and **TypeScript** — zero focus-stealing, Retina-sharp emoji textures, and a built-in one-click **macOS Emoji Pack** installer & updater.
+<br />
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Platform: Windows 10 & 11](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0078D6.svg)](#installation)
-[![Built with Tauri v2](https://img.shields.io/badge/Built%20with-Tauri%20v2-FFC131.svg)](https://v2.tauri.app/)
+<p>
+  <strong>Focus-free emoji picker for Windows 10 &amp; 11 with a built-in macOS emoji pack manager.</strong>
+</p>
+
+<p>
+  <a href="https://github.com/xAbdoAT/MacMoji/releases/latest">Download Installer</a>
+  &nbsp;·&nbsp;
+  <a href="#controls">Controls</a>
+  &nbsp;·&nbsp;
+  <a href="#install--setup">Setup</a>
+  &nbsp;·&nbsp;
+  <a href="#build-from-source">Build</a>
+</p>
+
+<br />
+
+<img src="docs/preview.gif" alt="MacMoji pasting emojis into a focused browser input without stealing focus" width="760" />
 
 </div>
 
 ---
 
-## Why MacMoji?
+## Why MacMoji
 
-Windows' built-in `Win + .` emoji panel hides unsupported glyphs unevenly and steals focus from search bars and chat popovers. **MacMoji** solves both:
+Windows' default picker (`Win + .`) steals window focus when clicked, closes search popovers, and skips newer glyphs on older builds. MacMoji stays out of the way and keeps the target cursor active.
 
-- **Never Steals Focus (`WS_EX_NOACTIVATE`):** Paste emojis straight into browsers, Windows Search, File Explorer search, Discord, VS Code, or any text box without closing popovers or losing your cursor.
-- **Exact iPhone / macOS Emoji Order:** All 9 categories (`Frequently Used`, `Smileys & People`, `Animals & Nature`, `Food & Drink`, `Activities`, `Travel & Places`, `Objects`, `Symbols`, `Flags`) ordered by the official Unicode CLDR sequence.
-- **Built-In macOS Emoji Pack Manager:** Works cleanly out of the box with Windows' default emojis (filtering out unsupported glyph boxes and missing letter flags automatically), and includes a **1-click installer & updater** in Settings to download the latest `AppleColorEmoji-Windows.ttf` release from [`samuelngs/apple-emoji-ttf`](https://github.com/samuelngs/apple-emoji-ttf), apply it system-wide, or safely revert back to Windows defaults anytime (including automatically on uninstall).
-- **64px Texture Streaming:** Extracts `64px` PNG strikes from the font into an indexed on-disk cache (`emoji_textures_64_v2.pak`) instead of keeping a `250+ MB` font buffer loaded in memory.
-- **Smart Skin Tones:** Set a **global default skin tone** in Settings (`👋`–`👋🏿`), or **right-click** any emoji to customize just that one — persisted across restarts without duplicating entries in Frequently Used.
-- **Adaptive Windows 10 & 11 UI:**
-  - **Windows 11:** Native DWM rounded corners (`DWMWCP_ROUND`) + live Acrylic translucency.
-  - **Windows 10:** Switch between an anti-aliased **Rounded Glass Card** and **Live DWM Blur** right in Settings, with **Dark / Light** mode and selectable **Pearl / Smoked** app icons.
-- **Silent Background Startup:** Launches quietly to the system tray on Windows boot (`--startup`) and stays ready on `Alt + E`.
+| Area | Windows `Win + .` | MacMoji |
+| :--- | :--- | :--- |
+| **Window Focus** | Activates itself and steals cursor focus | `WS_EX_NOACTIVATE` + `MA_NOACTIVATE` keeps focus on your app |
+| **Multi-Pick** | Closes after one click | Stays open until `Esc` or close button |
+| **Emoji Order** | Windows-specific grid | All 9 categories in Unicode CLDR / iOS order |
+| **Emoji Font** | Fixed system font | Works cleanly with `seguiemj.ttf`, or installs Apple Emoji in 1 click |
+| **App Updates** | Bundled with OS updates | Built-in GitHub Releases checker with SHA-256 verification |
 
 ---
 
-## Shortcuts & Controls
+## Highlights
 
-| Action | Shortcut / Gesture |
+- **Focus-Free Pasting** — Tracks the last foreground window and sends `Ctrl + V` without activating the picker, optionally restoring your previous clipboard text afterward.
+- **One-Click macOS Emoji Pack** — Fetches the latest `AppleColorEmoji-Windows.ttf` release from [`samuelngs/apple-emoji-ttf`](https://github.com/samuelngs/apple-emoji-ttf), checks SHA-256 to avoid false updates, applies it system-wide via a single UAC prompt, and reverts cleanly to `seguiemj.ttf` on demand or uninstall.
+- **Clean Windows Fallback** — Parses `C:\Windows\Fonts\seguiemj.ttf` (`cmap`, `GSUB`, and `rustybuzz` shaping) at load time so missing Unicode boxes and unrendered regional letter flags are hidden when using the default Windows font.
+- **Indexed 64px Texture Cache** — Extracts `64px` PNG strikes into `%APPDATA%\MacMoji\emoji_textures_64_v2.pak` instead of keeping a `250+ MB` font buffer resident in RAM.
+- **Skin Tones & Appearance** — Global default skin tone plus per-emoji right-click overrides persisted across restarts, Dark / Light themes, Windows 11 Acrylic and Windows 10 Glass Card / Live Blur, and switchable **Pearl** / **Smoked** tray, window, and shortcut icons.
+- **Silent Tray Launch & Idle Trim** — Starts silently in the system tray on Windows boot (`--startup`) and lowers WebView2 memory target (`SetMemoryUsageTargetLevel(LOW)`) when hidden.
+
+---
+
+## Controls
+
+| Action | Input |
 | :--- | :--- |
-| Open / Toggle MacMoji | **`Alt + E`** *(or click tray icon)* |
-| Paste Emoji | **Click** or **`Enter`** *(keeps picker open for multi-select)* |
-| Skin-Tone Selector | **Right-click** or **`Shift + Enter`** |
-| Backspace in Active App | **`⌫`** button or **`Backspace`** *(when search is empty)* |
-| Search Emojis | Click **Search Emoji** and type name, keyword, or `:shortcode:` |
-| Keyboard Navigation | **Arrow keys** + **`Enter`** |
-| Close Picker | **`Esc`** or **`✕`** |
+| Toggle picker | <kbd>Alt</kbd> + <kbd>E</kbd> or tray icon click |
+| Paste emoji | <kbd>Click</kbd> or <kbd>Enter</kbd> |
+| Skin-tone menu | <kbd>Right-click</kbd> or <kbd>Shift</kbd> + <kbd>Enter</kbd> |
+| Backspace in target app | <kbd>⌫</kbd> button or <kbd>Backspace</kbd> (with empty search) |
+| Search by name or `:shortcode:` | Click the search bar and type |
+| Navigate grid | <kbd>Arrow</kbd> keys |
+| Close picker | <kbd>Esc</kbd> or close button |
 
 ---
 
-## Installation
+## Install & Setup
 
-### Option 1: Download Installer (Recommended)
-1. Download the latest **`MacMoji_x.x.x_x64-setup.exe`** (or `.msi` / portable `macmoji.exe`) from [**Releases**](https://github.com/xAbdoAT/MacMoji/releases).
-2. Run the installer and launch **MacMoji** (`Alt + E`).
-3. *(Optional)* Open **Settings (`⚙`) → macOS Emoji Pack** and click **Download & Install** to fetch and apply the latest Apple emoji font automatically.
+1. Download **`MacMoji_x.x.x_x64-setup.exe`** (or `.msi` / portable `macmoji.exe`) from [**Releases**](https://github.com/xAbdoAT/MacMoji/releases/latest).
+2. Run the installer, then press <kbd>Alt</kbd> + <kbd>E</kbd>.
+3. *(Optional)* Open **Settings** → **macOS Emoji Pack** → **Download & Install** to apply Apple Color Emoji system-wide (restart Windows when prompted for other apps to pick up the new system font).
 
-> **Privacy & Local Storage:** MacMoji runs 100% locally with zero telemetry. Settings, recent emojis, skin preferences, and the extracted texture cache live in `%APPDATA%\MacMoji\`. Only checking or installing the **macOS Emoji Pack** in Settings connects to GitHub (`api.github.com/repos/samuelngs/apple-emoji-ttf/releases/latest`).
+<details>
+<summary><strong>Storage Paths, Font Revert &amp; Measured Footprint</strong></summary>
+
+<br />
+
+- **App binaries:** `%LOCALAPPDATA%\MacMoji\`
+- **User data &amp; cache:** `%APPDATA%\MacMoji\` (`config.json`, `recent.json`, `skin_prefs.json`, `emoji_textures_64_v2.pak`)
+- **Reverting to Windows defaults:** Click the trash icon next to **Installed** in Settings, or uninstall MacMoji — the uninstaller automatically restores `Segoe UI Emoji (TrueType)` to `seguiemj.ttf` while preserving your font on in-place app updates (`/UPDATE`).
+- **Network privacy:** Zero telemetry or analytics. Network calls only occur when checking or downloading `samuelngs/apple-emoji-ttf` or `xAbdoAT/MacMoji` releases from GitHub.
+- **Measured footprint (Windows 10 x64, `v1.0.0`):**
+  - Installer (`MacMoji_1.0.0_x64-setup.exe`): `2.36 MB`
+  - `macmoji.exe` (Rust backend): `~6.6 MB` private (`1.1 MB` working set idle in tray; `~46 MB` active)
+  - WebView2 child processes (Chromium UI, GPU, renderer): `~172 MB` private idle (`~296 MB` working set idle in tray; `~179 MB` private / `~297 MB` working set combined)
+
+</details>
 
 ---
 
-## Building from Source
+## Build from Source
 
-### Prerequisites
-- [Node.js](https://nodejs.org/) (v20+)
-- [Rust](https://rustup.rs/) (stable toolchain)
-- Visual Studio C++ Build Tools (Desktop development with C++) & WebView2 Runtime
+Requires [Node.js](https://nodejs.org/) (v20+), [Rust](https://rustup.rs/) (stable), Visual Studio C++ Build Tools, and Windows WebView2 Runtime.
 
-### Commands
 ```bash
 npm install
-npm run tauri dev     # Run in development mode
-npm run tauri build   # Build release .exe / .msi installers
+npm run tauri dev     # development mode
+npm run tauri build   # release .exe and .msi installers
 ```
 
-### Automated GitHub Actions Build
-This repository includes [.github/workflows/release.yml](.github/workflows/release.yml) for `windows-latest`:
-- Push a version tag (`git tag v1.0.0 && git push origin v1.0.0`) to automatically build and publish a GitHub Release, or trigger **Run workflow** manually in the **Actions** tab.
+Push a version tag (`git tag v1.0.0 && git push origin v1.0.0`) or run the workflow manually in the **Actions** tab to trigger [.github/workflows/release.yml](.github/workflows/release.yml).
 
 ---
 
-## Credits & Legal
-- **MacMoji** source code is licensed under the [MIT License](LICENSE).
-- macOS emoji font packs are fetched on demand directly from the community repository [`samuelngs/apple-emoji-ttf`](https://github.com/samuelngs/apple-emoji-ttf) and are **not** bundled inside this repository or its installers. Apple Color Emoji artwork remains the property of Apple Inc.
+## License & Credits
+
+- Licensed under the [MIT License](LICENSE).
+- macOS emoji packs are downloaded on demand from [`samuelngs/apple-emoji-ttf`](https://github.com/samuelngs/apple-emoji-ttf) and are not bundled inside this repository. Apple Color Emoji artwork belongs to Apple Inc.
