@@ -403,10 +403,12 @@ fn insert_glyph_keys(map: &mut HashMap<String, u16>, seq: &str, gid: u16) {
     }
 }
 
+type PakIndex = (HashMap<String, u16>, HashMap<u16, (u64, u32)>);
+
 fn read_pak_index(
     pak_path: &std::path::Path,
     expected_font_len: u64,
-) -> Option<(HashMap<String, u16>, HashMap<u16, (u64, u32)>)> {
+) -> Option<PakIndex> {
     let file = File::open(pak_path).ok()?;
     let mut r = BufReader::new(file);
     let mut magic = [0u8; 4];

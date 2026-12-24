@@ -259,7 +259,7 @@ fn get_font_pack_status(app: AppHandle) -> FontPackStatus {
 async fn check_font_pack_updates(app: AppHandle) -> FontPackStatus {
     tauri::async_runtime::spawn_blocking(move || font_pack::check_status_with_remote(&app))
         .await
-        .unwrap_or_else(|_| FontPackStatus {
+        .unwrap_or(FontPackStatus {
             installed: false,
             system_applied: false,
             installed_tag: None,
