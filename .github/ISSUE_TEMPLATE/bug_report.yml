@@ -1,0 +1,48 @@
+name: Bug Report
+description: Report broken behavior, rendering issues, focus loss, or font installation errors
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: windows_version
+    attributes:
+      label: Windows Version
+      options:
+        - Windows 11 (x64)
+        - Windows 10 (x64)
+    validations:
+      required: true
+
+  - type: input
+    id: app_version
+    attributes:
+      label: MacMoji Version
+      placeholder: e.g. v1.0.0
+    validations:
+      required: true
+
+  - type: dropdown
+    id: emoji_font
+    attributes:
+      label: Active Emoji Font
+      options:
+        - macOS Emoji Pack (AppleColorEmoji-Windows.ttf)
+        - Windows Default (seguiemj.ttf)
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the problem and steps to reproduce it.
+    validations:
+      required: true
+
+  - type: textarea
+    id: target_app
+    attributes:
+      label: Target application (if paste or focus issue)
+      placeholder: e.g. Chrome address bar, Discord, Windows Search, Notepad
+    validations:
+      required: false

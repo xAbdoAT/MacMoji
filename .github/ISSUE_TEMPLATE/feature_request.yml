@@ -1,0 +1,35 @@
+name: Feature Request
+description: Propose a new capability or workflow improvement for MacMoji
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Emoji Picker
+        - Clipboard History
+        - GIFs & Stickers
+        - macOS Emoji Pack Manager
+        - Settings & Hotkeys
+        - Appearance / Icons
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: What would you like to see?
+      description: Describe the feature clearly and how it fits your daily workflow.
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Optional mockups, shortcut ideas, or comparisons with built-in Windows behavior.
+    validations:
+      required: false
