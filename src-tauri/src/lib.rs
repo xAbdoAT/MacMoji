@@ -7,7 +7,7 @@ use font_engine::FontEngine;
 use font_pack::FontPackStatus;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use storage::{
     load_config, load_recent, load_skin_prefs, migrate_legacy_data_if_needed, save_config,
@@ -128,6 +128,33 @@ fn build_initial_data(state: &AppState) -> InitialData {
     }
 }
 
+static MEM_GEN: AtomicU64 = AtomicU64::new(0);
+
+fn schedule_idle_memory_trim(app: &AppHandle, delay_ms: u64) {
+    let gen = MEM_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+        if MEM_GEN.load(Ordering::SeqCst) != gen {
+            return;
+        }
+        let st = handle.state::<AppState>();
+        if st.visible.load(Ordering::SeqCst) {
+            return;
+        }
+        st.font.read().unwrap().clear_png_cache();
+        let main_handle = handle.clone();
+        let _ = handle.run_on_main_thread(move || {
+            let st2 = main_handle.state::<AppState>();
+            if !st2.visible.load(Ordering::SeqCst) {
+                if let Some(w) = main_handle.get_webview_window("main") {
+                    win_native::set_webview_memory_low(&w, true);
+                }
+            }
+        });
+    });
+}
+
 pub fn show_picker_window(app: &AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
         return;
@@ -171,6 +198,9 @@ pub fn show_picker_window(app: &AppHandle) {
         },
     };
 
+    MEM_GEN.fetch_add(1, Ordering::SeqCst);
+    win_native::set_webview_memory_low(&window, false);
+
     state.programmatic_move.store(true, Ordering::SeqCst);
     state.visible.store(true, Ordering::SeqCst);
     win_native::show_picker_noactivate(&window, x, y);
@@ -183,6 +213,7 @@ pub fn hide_picker_window(app: &AppHandle) {
         let state = app.state::<AppState>();
         state.visible.store(false, Ordering::SeqCst);
         win_native::hide_picker_noactivate(&window);
+        schedule_idle_memory_trim(app, 2500);
     }
 }
 
@@ -739,6 +770,8 @@ pub fn run() {
                     std::thread::sleep(std::time::Duration::from_millis(260));
                     show_picker_window(&startup_handle);
                 });
+            } else {
+                schedule_idle_memory_trim(app.handle(), 1500);
             }
 
             Ok(())

@@ -646,6 +646,13 @@ impl FontEngine {
         self.glyph_map.contains_key(&key) || self.glyph_map.contains_key(&stripped)
     }
 
+    pub fn clear_png_cache(&self) {
+        if let Ok(mut cache) = self.png_cache.lock() {
+            cache.clear();
+            cache.shrink_to_fit();
+        }
+    }
+
     pub fn get_png_bytes(&self, hex_key: &str) -> Option<Vec<u8>> {
         let gid = self.glyph_map.get(hex_key).copied().or_else(|| {
             let no_vs16 = hex_key

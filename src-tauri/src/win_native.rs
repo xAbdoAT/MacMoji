@@ -9,6 +9,11 @@ mod imp {
     use std::thread;
     use std::time::Duration;
     use tauri::WebviewWindow;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    };
+    use windows_core::Interface;
     use windows_sys::Win32::Foundation::{
         CloseHandle, BOOL, ERROR_SUCCESS, HWND, LPARAM, LRESULT, POINT, WPARAM,
     };
@@ -28,7 +33,8 @@ mod imp {
         REG_DWORD, REG_MULTI_SZ, REG_OPTION_NON_VOLATILE, REG_OPTION_VOLATILE, REG_SZ,
     };
     use windows_sys::Win32::System::Threading::{
-        AttachThreadInput, GetCurrentThreadId, GetExitCodeProcess, WaitForSingleObject, INFINITE,
+        AttachThreadInput, GetCurrentProcess, GetCurrentThreadId, GetExitCodeProcess,
+        SetProcessWorkingSetSize, WaitForSingleObject, INFINITE,
     };
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         SendInput, INPUT, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_BACK, VK_CONTROL, VK_V,
@@ -1046,6 +1052,26 @@ mod imp {
             .map_err(|e| e.to_string())
     }
 
+    pub fn set_webview_memory_low(window: &WebviewWindow, low: bool) {
+        let _ = window.with_webview(move |wv| unsafe {
+            if let Ok(core) = wv.controller().CoreWebView2() {
+                if let Ok(wv19) = core.cast::<ICoreWebView2_19>() {
+                    let level = if low {
+                        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+                    } else {
+                        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+                    };
+                    let _ = wv19.SetMemoryUsageTargetLevel(level);
+                }
+            }
+        });
+        if low {
+            unsafe {
+                let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+            }
+        }
+    }
+
     pub fn update_shortcut_icons(ico_path: &Path) {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -1155,6 +1181,7 @@ mod imp {
         Err("Windows only".into())
     }
     pub fn update_shortcut_icons(_ico_path: &Path) {}
+    pub fn set_webview_memory_low(_window: &WebviewWindow, _low: bool) {}
 }
 
 pub use imp::*;
