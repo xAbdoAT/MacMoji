@@ -1,0 +1,115 @@
+#[cfg(target_os = "windows")]
+mod clipboard;
+#[cfg(target_os = "windows")]
+mod focus;
+#[cfg(target_os = "windows")]
+mod font_sys;
+#[cfg(target_os = "windows")]
+mod shell;
+
+#[cfg(target_os = "windows")]
+pub use clipboard::{paste_emoji_to_target, send_backspace_to_target};
+#[cfg(target_os = "windows")]
+pub use focus::{
+    apply_native_appearance, calc_bottom_right_position, calc_picker_position,
+    clamp_position_to_monitor, get_last_target_hwnd, hide_picker_noactivate, init_noactivate_picker,
+    is_windows_11, set_always_on_top, set_search_activation, show_picker_noactivate,
+    window_hwnd_isize,
+};
+#[cfg(target_os = "windows")]
+pub use font_sys::{
+    clear_pending_restart_session, has_pending_restart_session, install_system_font_elevated,
+    is_font_pending_reboot_delete, is_system_apple_font_active, mark_pending_restart_session,
+    perform_elevated_font_install, perform_elevated_font_uninstall, uninstall_system_font_elevated,
+};
+#[cfg(target_os = "windows")]
+pub use shell::{
+    detect_msi_install, ensure_startup_uses_flag, is_startup_enabled, restart_windows,
+    set_startup_enabled, set_webview_memory_low, update_shortcut_icons,
+};
+
+#[cfg(not(target_os = "windows"))]
+mod imp {
+    use std::path::Path;
+    use tauri::WebviewWindow;
+
+    pub fn calc_picker_position(_w: i32, _h: i32) -> Option<(i32, i32)> {
+        None
+    }
+    pub fn calc_bottom_right_position(_w: i32, _h: i32, _edge_margin: i32) -> Option<(i32, i32)> {
+        None
+    }
+    pub fn clamp_position_to_monitor(
+        x: i32,
+        y: i32,
+        _w: i32,
+        _h: i32,
+        _edge_margin: i32,
+    ) -> (i32, i32) {
+        (x, y)
+    }
+    pub fn ensure_startup_uses_flag() {}
+    pub fn detect_msi_install() -> bool {
+        false
+    }
+    pub fn is_font_pending_reboot_delete() -> bool {
+        false
+    }
+    pub fn is_windows_11() -> bool {
+        false
+    }
+    pub fn window_hwnd_isize(_window: &WebviewWindow) -> isize {
+        0
+    }
+    pub fn init_noactivate_picker(_window: &WebviewWindow, _always_on_top: bool) {}
+    pub fn set_always_on_top(_window: &WebviewWindow, _enabled: bool) {}
+    pub fn set_search_activation(_window: &WebviewWindow, _active: bool) {}
+    pub fn show_picker_noactivate(_window: &WebviewWindow, _x: i32, _y: i32) {}
+    pub fn hide_picker_noactivate(_window: &WebviewWindow) {}
+    pub fn get_last_target_hwnd() -> isize {
+        0
+    }
+    pub fn apply_native_appearance(_window: &WebviewWindow, _is_light: bool, _win10_blur: bool) {}
+    pub fn paste_emoji_to_target(
+        _w: Option<WebviewWindow>,
+        _t: isize,
+        _e: String,
+        _r: bool,
+    ) {
+    }
+    pub fn send_backspace_to_target(_w: Option<WebviewWindow>, _t: isize) {}
+    pub fn is_startup_enabled() -> bool {
+        false
+    }
+    pub fn set_startup_enabled(_enabled: bool) -> bool {
+        false
+    }
+    pub fn is_system_apple_font_active() -> bool {
+        false
+    }
+    pub fn mark_pending_restart_session() {}
+    pub fn has_pending_restart_session() -> bool {
+        false
+    }
+    pub fn clear_pending_restart_session() {}
+    pub fn perform_elevated_font_install(_src_ttf: &Path) -> Result<(), String> {
+        Err("Windows only".into())
+    }
+    pub fn perform_elevated_font_uninstall() -> Result<(), String> {
+        Err("Windows only".into())
+    }
+    pub fn install_system_font_elevated(_src_ttf: &Path) -> Result<(), String> {
+        Err("Windows only".into())
+    }
+    pub fn uninstall_system_font_elevated() -> Result<(), String> {
+        Err("Windows only".into())
+    }
+    pub fn restart_windows() -> Result<(), String> {
+        Err("Windows only".into())
+    }
+    pub fn update_shortcut_icons(_ico_path: &Path) {}
+    pub fn set_webview_memory_low(_window: &WebviewWindow, _low: bool) {}
+}
+
+#[cfg(not(target_os = "windows"))]
+pub use imp::*;

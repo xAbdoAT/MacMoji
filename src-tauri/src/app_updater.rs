@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
@@ -125,18 +125,41 @@ fn is_newer_version(latest_tag: &str, current_version: &str) -> bool {
     }
 }
 
-fn pick_installer_asset(assets: &[GhAsset]) -> Option<&GhAsset> {
-    assets
-        .iter()
-        .find(|a| {
-            let n = a.name.to_ascii_lowercase();
-            n.ends_with("-setup.exe") && n.contains("x64")
-        })
-        .or_else(|| {
-            assets
-                .iter()
-                .find(|a| a.name.to_ascii_lowercase().ends_with("-setup.exe"))
-        })
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InstallKind {
+    Nsis,
+    Msi,
+}
+
+fn current_install_kind() -> InstallKind {
+    if crate::win_native::detect_msi_install() {
+        InstallKind::Msi
+    } else {
+        InstallKind::Nsis
+    }
+}
+
+fn pick_installer_asset(assets: &[GhAsset], kind: InstallKind) -> Option<&GhAsset> {
+    match kind {
+        InstallKind::Msi => assets
+            .iter()
+            .find(|a| {
+                let n = a.name.to_ascii_lowercase();
+                n.ends_with(".msi") && n.contains("x64")
+            })
+            .or_else(|| assets.iter().find(|a| a.name.to_ascii_lowercase().ends_with(".msi"))),
+        InstallKind::Nsis => assets
+            .iter()
+            .find(|a| {
+                let n = a.name.to_ascii_lowercase();
+                n.ends_with("-setup.exe") && n.contains("x64")
+            })
+            .or_else(|| {
+                assets
+                    .iter()
+                    .find(|a| a.name.to_ascii_lowercase().ends_with("-setup.exe"))
+            }),
+    }
 }
 
 fn fetch_latest_app_release() -> Result<AppUpdateStatus, (bool, String)> {
@@ -171,7 +194,7 @@ fn fetch_latest_app_release() -> Result<AppUpdateStatus, (bool, String)> {
     }
 
     let newer = is_newer_version(&rel.tag_name, CURRENT_VERSION);
-    let asset = pick_installer_asset(&rel.assets);
+    let asset = pick_installer_asset(&rel.assets, current_install_kind());
     let latest_ver = rel.tag_name.trim_start_matches(['v', 'V']).to_string();
     let notes = rel.body.trim().to_string();
 
@@ -279,8 +302,17 @@ pub fn download_and_install(app: AppHandle) {
         status = check_for_updates(&app, true);
     }
 
-    let (Some(url), Some(asset_name)) = (status.download_url.clone(), status.asset_name.clone()) else {
-        emit_progress(&app, "error", 0.0, 0.0, 0.0, "No installer asset found for this release");
+    let (Some(url), Some(asset_name), Some(expected_sha)) = (
+        status.download_url.clone(),
+        status.asset_name.clone(),
+        status.asset_sha256.clone(),
+    ) else {
+        let msg = if status.download_url.is_none() {
+            "No compatible installer asset found for this release"
+        } else {
+            "Release asset is missing SHA-256 checksum — update aborted"
+        };
+        emit_progress(&app, "error", 0.0, 0.0, 0.0, msg);
         return;
     };
 
@@ -372,20 +404,18 @@ pub fn download_and_install(app: AppHandle) {
         .map(|b| format!("{:02x}", b))
         .collect();
 
-    if let Some(expected_sha) = &status.asset_sha256 {
-        emit_progress(&app, "verifying", 95.0, total_mb, total_mb, "Verifying SHA-256...");
-        if !computed_sha.eq_ignore_ascii_case(expected_sha) {
-            let _ = fs::remove_file(&part_path);
-            emit_progress(
-                &app,
-                "error",
-                0.0,
-                0.0,
-                total_mb,
-                "Checksum mismatch — download aborted",
-            );
-            return;
-        }
+    emit_progress(&app, "verifying", 95.0, total_mb, total_mb, "Verifying SHA-256...");
+    if !computed_sha.eq_ignore_ascii_case(&expected_sha) {
+        let _ = fs::remove_file(&part_path);
+        emit_progress(
+            &app,
+            "error",
+            0.0,
+            0.0,
+            total_mb,
+            "Checksum mismatch — download aborted",
+        );
+        return;
     }
 
     let _ = fs::remove_file(&final_path);
@@ -402,23 +432,35 @@ pub fn download_and_install(app: AppHandle) {
 }
 
 #[cfg(target_os = "windows")]
-fn launch_silent_updater_and_exit(app: &AppHandle, setup_exe: &PathBuf) -> Result<(), String> {
+fn launch_silent_updater_and_exit(app: &AppHandle, installer_path: &Path) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x08000000;
 
     let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let bat_path = setup_exe
+    let bat_path = installer_path
         .parent()
         .unwrap_or_else(|| std::path::Path::new("."))
         .join("run_update.cmd");
 
+    let is_msi = installer_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("msi"))
+        .unwrap_or(false);
+
+    let install_cmd = if is_msi {
+        format!("msiexec /i \"{}\" /passive", installer_path.to_string_lossy())
+    } else {
+        format!("\"{}\" /S /UPDATE", installer_path.to_string_lossy())
+    };
+
     let script = format!(
         "@echo off\r\n\
          timeout /t 2 /nobreak >nul\r\n\
-         \"{}\" /S /UPDATE\r\n\
+         {}\r\n\
          start \"\" \"{}\"\r\n\
          del \"%~f0\" >nul 2>&1\r\n",
-        setup_exe.to_string_lossy(),
+        install_cmd,
         current_exe.to_string_lossy()
     );
     fs::write(&bat_path, script).map_err(|e| format!("Failed to write updater helper: {}", e))?;
@@ -434,6 +476,56 @@ fn launch_silent_updater_and_exit(app: &AppHandle, setup_exe: &PathBuf) -> Resul
 }
 
 #[cfg(not(target_os = "windows"))]
-fn launch_silent_updater_and_exit(_app: &AppHandle, _setup_exe: &PathBuf) -> Result<(), String> {
+fn launch_silent_updater_and_exit(_app: &AppHandle, _installer_path: &Path) -> Result<(), String> {
     Err("Updates are Windows-only".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_semver_variants() {
+        assert_eq!(parse_semver("1.0.0"), Some((1, 0, 0)));
+        assert_eq!(parse_semver("v2.3.14"), Some((2, 3, 14)));
+        assert_eq!(parse_semver("V1.2-rc1+build"), Some((1, 2, 0)));
+        assert_eq!(parse_semver("not-a-version"), None);
+    }
+
+    #[test]
+    fn compares_versions_accurately() {
+        assert!(is_newer_version("v1.0.1", "1.0.0"));
+        assert!(is_newer_version("v1.0.10", "1.0.2"));
+        assert!(is_newer_version("v2.0.0", "1.9.9"));
+        assert!(!is_newer_version("v1.0.0", "1.0.0"));
+        assert!(!is_newer_version("v1.0.0", "1.0.1"));
+        assert!(!is_newer_version("macos-26", "1.0.0"));
+    }
+
+    #[test]
+    fn selects_asset_matching_install_kind() {
+        let assets = vec![
+            GhAsset {
+                name: "MacMoji_1.0.1_x64-setup.exe".into(),
+                size: 100,
+                digest: Some("sha256:aaa".into()),
+                browser_download_url: "https://example.invalid/setup.exe".into(),
+            },
+            GhAsset {
+                name: "MacMoji_1.0.1_x64_en-US.msi".into(),
+                size: 200,
+                digest: Some("sha256:bbb".into()),
+                browser_download_url: "https://example.invalid/app.msi".into(),
+            },
+        ];
+
+        assert_eq!(
+            pick_installer_asset(&assets, InstallKind::Nsis).map(|a| a.name.as_str()),
+            Some("MacMoji_1.0.1_x64-setup.exe")
+        );
+        assert_eq!(
+            pick_installer_asset(&assets, InstallKind::Msi).map(|a| a.name.as_str()),
+            Some("MacMoji_1.0.1_x64_en-US.msi")
+        );
+    }
 }

@@ -404,7 +404,7 @@ fn insert_glyph_keys(map: &mut HashMap<String, u16>, seq: &str, gid: u16) {
 }
 
 fn read_pak_index(
-    pak_path: &PathBuf,
+    pak_path: &std::path::Path,
     expected_font_len: u64,
 ) -> Option<(HashMap<String, u16>, HashMap<u16, (u64, u32)>)> {
     let file = File::open(pak_path).ok()?;
@@ -454,11 +454,11 @@ fn read_pak_index(
     Some((glyph_map, gid_offsets))
 }
 
-fn write_pak_file(
-    pak_path: &PathBuf,
+fn write_pak_entries(
+    pak_path: &std::path::Path,
     font_len: u64,
     glyph_map: &HashMap<String, u16>,
-    face: &Face<'_>,
+    valid_strikes: &[(u16, &[u8])],
 ) -> Option<HashMap<u16, (u64, u32)>> {
     let dir = pak_path.parent()?;
     let _ = fs::create_dir_all(dir);
@@ -477,21 +477,10 @@ fn write_pak_file(
         w.write_all(&gid.to_le_bytes()).ok()?;
     }
 
-    let mut unique_gids: Vec<u16> = glyph_map.values().copied().collect();
-    unique_gids.sort_unstable();
-    unique_gids.dedup();
-
-    let mut valid_strikes: Vec<(u16, &[u8])> = Vec::with_capacity(unique_gids.len());
-    for gid in unique_gids {
-        if let Some(data) = find_png_strike(face, gid) {
-            valid_strikes.push((gid, data));
-        }
-    }
-
     w.write_all(&(valid_strikes.len() as u32).to_le_bytes())
         .ok()?;
     let mut gid_offsets = HashMap::with_capacity(valid_strikes.len());
-    for (gid, data) in valid_strikes {
+    for &(gid, data) in valid_strikes {
         w.write_all(&gid.to_le_bytes()).ok()?;
         w.write_all(&(data.len() as u32).to_le_bytes()).ok()?;
         let pos = w.stream_position().ok()?;
@@ -503,6 +492,26 @@ fn write_pak_file(
     drop(w);
     let _ = fs::rename(&tmp_path, pak_path);
     Some(gid_offsets)
+}
+
+fn write_pak_file(
+    pak_path: &std::path::Path,
+    font_len: u64,
+    glyph_map: &HashMap<String, u16>,
+    face: &Face<'_>,
+) -> Option<HashMap<u16, (u64, u32)>> {
+    let mut unique_gids: Vec<u16> = glyph_map.values().copied().collect();
+    unique_gids.sort_unstable();
+    unique_gids.dedup();
+
+    let mut valid_strikes: Vec<(u16, &[u8])> = Vec::with_capacity(unique_gids.len());
+    for gid in unique_gids {
+        if let Some(data) = find_png_strike(face, gid) {
+            valid_strikes.push((gid, data));
+        }
+    }
+
+    write_pak_entries(pak_path, font_len, glyph_map, &valid_strikes)
 }
 
 impl FontEngine {
@@ -683,5 +692,111 @@ impl FontEngine {
             cache.insert(gid, buf.clone());
         }
         Some(buf)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn converts_emoji_sequences_to_hex_keys() {
+        assert_eq!(emoji_to_hex_key("😀"), "1f600");
+        assert_eq!(emoji_to_hex_key("❤️"), "2764-fe0f");
+        assert_eq!(emoji_to_hex_key("👋🏽"), "1f44b-1f3fd");
+        assert_eq!(emoji_to_hex_key("🏳️‍🌈"), "1f3f3-fe0f-200d-1f308");
+    }
+
+    #[test]
+    fn parses_gsub_lookup_type4_and_type7_ligatures() {
+        // Minimal SFNT container with 1 table: GSUB
+        let mut gsub = Vec::new();
+        // GSUB header: version(4), scriptList(2), featureList(2), lookupListOffset(2)
+        gsub.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+        gsub.extend_from_slice(&10u16.to_be_bytes());
+        gsub.extend_from_slice(&10u16.to_be_bytes());
+        gsub.extend_from_slice(&10u16.to_be_bytes()); // LookupList at offset 10
+
+        // LookupList (offset 10): 1 Lookup (Type 7 wrapping Type 4) at relative offset 4 (abs 14)
+        gsub.extend_from_slice(&1u16.to_be_bytes());
+        gsub.extend_from_slice(&4u16.to_be_bytes());
+
+        // Lookup (abs 14): ltype=7, flag=0, subTableCount=1, subtable[0]=8 (abs 22)
+        gsub.extend_from_slice(&7u16.to_be_bytes());
+        gsub.extend_from_slice(&0u16.to_be_bytes());
+        gsub.extend_from_slice(&1u16.to_be_bytes());
+        gsub.extend_from_slice(&8u16.to_be_bytes());
+
+        // ExtensionSubstFormat1 (abs 22): format=1, extLookupType=4, extOffset=8 (abs 30)
+        gsub.extend_from_slice(&1u16.to_be_bytes());
+        gsub.extend_from_slice(&4u16.to_be_bytes());
+        gsub.extend_from_slice(&8u32.to_be_bytes());
+
+        // LigatureSubstFormat1 (abs 30): format=1, coverage=6 (abs 36), ligSetCount=1, ligSet[0]=12 (abs 42)
+        gsub.extend_from_slice(&1u16.to_be_bytes());
+        gsub.extend_from_slice(&6u16.to_be_bytes());
+        gsub.extend_from_slice(&1u16.to_be_bytes());
+        gsub.extend_from_slice(&12u16.to_be_bytes());
+
+        // CoverageFormat1 (abs 36): format=1, count=1, glyph[0]=10
+        gsub.extend_from_slice(&1u16.to_be_bytes());
+        gsub.extend_from_slice(&1u16.to_be_bytes());
+        gsub.extend_from_slice(&10u16.to_be_bytes());
+
+        // LigatureSet (abs 42): ligCount=1, lig[0]=4 (abs 46)
+        gsub.extend_from_slice(&1u16.to_be_bytes());
+        gsub.extend_from_slice(&4u16.to_be_bytes());
+
+        // Ligature (abs 46): ligGlyph=99, compCount=2, comp[1]=20
+        gsub.extend_from_slice(&99u16.to_be_bytes());
+        gsub.extend_from_slice(&2u16.to_be_bytes());
+        gsub.extend_from_slice(&20u16.to_be_bytes());
+
+        let mut sfnt = Vec::new();
+        sfnt.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+        sfnt.extend_from_slice(&1u16.to_be_bytes()); // numTables = 1
+        sfnt.extend_from_slice(&[0u8; 6]); // searchRange/entrySelector/rangeShift
+        sfnt.extend_from_slice(b"GSUB");
+        sfnt.extend_from_slice(&0u32.to_be_bytes());
+        sfnt.extend_from_slice(&28u32.to_be_bytes()); // table offset = 12 + 16
+        sfnt.extend_from_slice(&(gsub.len() as u32).to_be_bytes());
+        sfnt.extend_from_slice(&gsub);
+
+        let ligs = parse_gsub_ligatures(&sfnt);
+        assert_eq!(ligs.get(&vec![10u16, 20u16]), Some(&99u16));
+    }
+
+    #[test]
+    fn pak_index_round_trip_and_length_guard() {
+        let dir = std::env::temp_dir().join(format!("macmoji_pak_test_{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let pak = dir.join("test_cache.pak");
+
+        let mut glyph_map = HashMap::new();
+        glyph_map.insert("1f600".to_string(), 7u16);
+        glyph_map.insert("1f44b-1f3fd".to_string(), 12u16);
+
+        let fake_png_a = b"\x89PNG\r\n\x1a\nAAAA".as_slice();
+        let fake_png_b = b"\x89PNG\r\n\x1a\nBBBBCC".as_slice();
+        let strikes = vec![(7u16, fake_png_a), (12u16, fake_png_b)];
+
+        let written = write_pak_entries(&pak, 123_456, &glyph_map, &strikes).expect("write pak");
+        assert_eq!(written.len(), 2);
+
+        // Wrong font length invalidates cached pak
+        assert!(read_pak_index(&pak, 999_999).is_none());
+
+        let (read_map, read_offsets) = read_pak_index(&pak, 123_456).expect("read pak");
+        assert_eq!(read_map.get("1f600"), Some(&7));
+        assert_eq!(read_map.get("1f44b-1f3fd"), Some(&12));
+
+        let &(off, len) = read_offsets.get(&12).unwrap();
+        let mut f = File::open(&pak).unwrap();
+        f.seek(SeekFrom::Start(off)).unwrap();
+        let mut payload = vec![0u8; len as usize];
+        f.read_exact(&mut payload).unwrap();
+        assert_eq!(payload, fake_png_b);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

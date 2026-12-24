@@ -294,13 +294,25 @@ pub fn run_install_pack(app: AppHandle) {
         }
     };
 
+    let Some(expected_sha) = latest.sha256.clone() else {
+        emit_progress(
+            &app,
+            "error",
+            0.0,
+            0.0,
+            0.0,
+            "Release metadata is missing SHA-256 checksum — install aborted",
+        );
+        return;
+    };
+
     let dir = data_dir();
     let _ = fs::create_dir_all(&dir);
     let part_path = dir.join("AppleColorEmoji-Windows.ttf.part");
     let final_local = FontEngine::local_font_path();
 
     let client = match reqwest::blocking::Client::builder()
-        .user_agent("MacMoji/1.0")
+        .user_agent("MacMoji (https://github.com/xAbdoAT/MacMoji)")
         .timeout(Duration::from_secs(600))
         .build()
     {
@@ -395,6 +407,20 @@ pub fn run_install_pack(app: AppHandle) {
         .iter()
         .map(|b| format!("{:02x}", b))
         .collect();
+
+    emit_progress(&app, "verifying", 90.0, total_mb, total_mb, "Verifying SHA-256...");
+    if !computed_sha.eq_ignore_ascii_case(&expected_sha) {
+        let _ = fs::remove_file(&part_path);
+        emit_progress(
+            &app,
+            "error",
+            0.0,
+            0.0,
+            total_mb,
+            "SHA-256 checksum mismatch — download discarded",
+        );
+        return;
+    }
 
     let _ = fs::remove_file(&final_local);
     if let Err(e) = fs::rename(&part_path, &final_local) {

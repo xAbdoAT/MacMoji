@@ -47,7 +47,7 @@ Windows' default picker (`Win + .`) steals window focus when clicked, closes sea
 | :--- | :--- | :--- |
 | **Window Focus** | Activates itself and steals cursor focus | `WS_EX_NOACTIVATE` + `MA_NOACTIVATE` keeps focus on your app |
 | **Multi-Pick** | Closes after one click | Stays open until `Esc` or close button |
-| **Emoji Order** | Windows-specific grid | All 9 categories in Unicode CLDR / iOS order |
+| **Emoji Order** | Windows-specific grid | All 8 Unicode categories + Frequently Used (`9` tabs) in iOS order |
 | **Emoji Font** | Fixed system font | Works cleanly with `seguiemj.ttf`, or installs Apple Emoji in 1 click |
 | **App Updates** | Bundled with OS updates | Built-in GitHub Releases checker with SHA-256 verification |
 
@@ -55,8 +55,8 @@ Windows' default picker (`Win + .`) steals window focus when clicked, closes sea
 
 ## Highlights
 
-- **Focus-Free Pasting** — Tracks the last foreground window and sends `Ctrl + V` without activating the picker, optionally restoring your previous clipboard text afterward.
-- **One-Click macOS Emoji Pack** — Fetches the latest `AppleColorEmoji-Windows.ttf` release from [`samuelngs/apple-emoji-ttf`](https://github.com/samuelngs/apple-emoji-ttf), checks SHA-256 to avoid false updates, applies it system-wide via a single UAC prompt, and reverts cleanly to `seguiemj.ttf` on demand or uninstall.
+- **Focus-Free Pasting** — Tracks foreground changes via Windows event hooks (`SetWinEventHook`) and sends `Ctrl + V` without activating the picker, optionally restoring copied text, images, rich HTML, or files afterward.
+- **One-Click macOS Emoji Pack** — Fetches the latest `AppleColorEmoji-Windows.ttf` release from [`samuelngs/apple-emoji-ttf`](https://github.com/samuelngs/apple-emoji-ttf), enforces SHA-256 verification before UAC installation, checks digests to avoid false updates, and reverts cleanly to `seguiemj.ttf` on demand or uninstall.
 - **Clean Windows Fallback** — Parses `C:\Windows\Fonts\seguiemj.ttf` (`cmap`, `GSUB`, and `rustybuzz` shaping) at load time so missing Unicode boxes and unrendered regional letter flags are hidden when using the default Windows font.
 - **Indexed 64px Texture Cache** — Extracts `64px` PNG strikes into `%APPDATA%\MacMoji\emoji_textures_64_v2.pak` instead of keeping a `250+ MB` font buffer resident in RAM.
 - **Skin Tones & Appearance** — Global default skin tone plus per-emoji right-click overrides persisted across restarts, Dark / Light themes, Windows 11 Acrylic and Windows 10 Glass Card / Live Blur, and switchable **Pearl** / **Smoked** tray, window, and shortcut icons.
@@ -80,8 +80,9 @@ Windows' default picker (`Win + .`) steals window focus when clicked, closes sea
 
 ## Install & Setup
 
-1. Download **`MacMoji_x.x.x_x64-setup.exe`** (or `.msi`) from [**Releases**](https://github.com/xAbdoAT/MacMoji/releases/latest).
+1. Download **`MacMoji_x.x.x_x64-setup.exe`** (recommended) or **`.msi`** from [**Releases**](https://github.com/xAbdoAT/MacMoji/releases/latest).
 2. Run the installer, then press <kbd>Alt</kbd> + <kbd>E</kbd>.
+   - *(Note: releases are not Authenticode-signed yet — if Windows SmartScreen prompts on first run, click **More info** → **Run anyway** or verify the SHA-256 digest on the release asset.)*
 3. *(Optional)* Open **Settings** → **macOS Emoji Pack** → **Download & Install** to apply Apple Color Emoji system-wide (restart Windows when prompted for other apps to pick up the new system font).
 
 <details>

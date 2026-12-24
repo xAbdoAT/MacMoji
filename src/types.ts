@@ -1,0 +1,83 @@
+export interface EmojiItem {
+  e: string;
+  base?: string;
+  n: string;
+  s?: string;
+  k: string;
+  v: string[];
+}
+
+export interface EmojiCategory {
+  id: string;
+  name: string;
+  emojis: EmojiItem[];
+}
+
+export interface InitialData {
+  categories: EmojiCategory[];
+  recent: EmojiItem[];
+  skinPrefs: Record<string, string>;
+  theme: "dark" | "light";
+  appIcon: "smoked" | "pearl";
+  win10Blur: boolean;
+  alwaysOnTop: boolean;
+  showPreviewBar: boolean;
+  restoreClipboard: boolean;
+  defaultSkinTone: number;
+  startupEnabled: boolean;
+  isWin11: boolean;
+  hasHdFont: boolean;
+  fontPath: string | null;
+  positionMode: string;
+  appVersion: string;
+  autoCheckUpdates: boolean;
+  notifyOnUpdate: boolean;
+}
+
+export interface AppUpdateStatus {
+  currentVersion: string;
+  updateAvailable: boolean;
+  latestVersion: string | null;
+  latestTag: string | null;
+  releaseNotes: string | null;
+  assetName: string | null;
+  downloadUrl: string | null;
+  assetSha256: string | null;
+  assetSizeMb: number | null;
+  checked: boolean;
+  error: string | null;
+  busy: boolean;
+}
+
+export interface AppUpdateProgress {
+  stage: string;
+  percent: number;
+  downloadedMb: number;
+  totalMb: number;
+  message: string;
+}
+
+export interface SelectResponse {
+  recent: EmojiItem[];
+  skinPrefs: Record<string, string>;
+}
+
+export interface FontPackStatus {
+  installed: boolean;
+  systemApplied: boolean;
+  installedTag: string | null;
+  latestTag: string | null;
+  latestName: string | null;
+  latestSizeMb: number | null;
+  updateAvailable: boolean;
+  pendingRestart: boolean;
+  busy: boolean;
+}
+
+export interface FontPackProgress {
+  stage: string;
+  percent: number;
+  downloadedMb: number;
+  totalMb: number;
+  message: string;
+}

@@ -2,93 +2,20 @@ import "./styles.css";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { CATEGORY_ICONS, UI_ICONS } from "./icons";
+import { CATEGORY_ICONS, UI_ICONS } from "./icons.ts";
+import { searchCatalog } from "./search.ts";
+import type {
+  AppUpdateProgress,
+  AppUpdateStatus,
+  EmojiCategory,
+  EmojiItem,
+  FontPackProgress,
+  FontPackStatus,
+  InitialData,
+  SelectResponse,
+} from "./types.ts";
 import smokedIconUrl from "../src-tauri/icons/variants/smoked.png";
 import pearlIconUrl from "../src-tauri/icons/variants/pearl.png";
-
-interface EmojiItem {
-  e: string;
-  base?: string;
-  n: string;
-  s?: string;
-  k: string;
-  v: string[];
-}
-
-interface EmojiCategory {
-  id: string;
-  name: string;
-  emojis: EmojiItem[];
-}
-
-interface InitialData {
-  categories: EmojiCategory[];
-  recent: EmojiItem[];
-  skinPrefs: Record<string, string>;
-  theme: "dark" | "light";
-  appIcon: "smoked" | "pearl";
-  win10Blur: boolean;
-  alwaysOnTop: boolean;
-  showPreviewBar: boolean;
-  restoreClipboard: boolean;
-  defaultSkinTone: number;
-  startupEnabled: boolean;
-  isWin11: boolean;
-  hasHdFont: boolean;
-  fontPath: string | null;
-  positionMode: string;
-  appVersion: string;
-  autoCheckUpdates: boolean;
-  notifyOnUpdate: boolean;
-}
-
-interface AppUpdateStatus {
-  currentVersion: string;
-  updateAvailable: boolean;
-  latestVersion: string | null;
-  latestTag: string | null;
-  releaseNotes: string | null;
-  assetName: string | null;
-  downloadUrl: string | null;
-  assetSha256: string | null;
-  assetSizeMb: number | null;
-  checked: boolean;
-  error: string | null;
-  busy: boolean;
-}
-
-interface AppUpdateProgress {
-  stage: string;
-  percent: number;
-  downloadedMb: number;
-  totalMb: number;
-  message: string;
-}
-
-interface SelectResponse {
-  recent: EmojiItem[];
-  skinPrefs: Record<string, string>;
-}
-
-interface FontPackStatus {
-  installed: boolean;
-  systemApplied: boolean;
-  installedTag: string | null;
-  latestTag: string | null;
-  latestName: string | null;
-  latestSizeMb: number | null;
-  updateAvailable: boolean;
-  pendingRestart: boolean;
-  busy: boolean;
-}
-
-interface FontPackProgress {
-  stage: string;
-  percent: number;
-  downloadedMb: number;
-  totalMb: number;
-  message: string;
-}
 
 const COLS = 8;
 const SKIN_SAMPLE_EMOJI = ["👋", "👋🏻", "👋🏼", "👋🏽", "👋🏾", "👋🏿"];
@@ -690,31 +617,7 @@ function refreshRecentSection() {
 function renderSearchView(query: string) {
   hideSkinPopover();
   scrollArea.innerHTML = "";
-  const qLower = query.toLowerCase();
-  const terms = qLower.split(/\s+/).filter(Boolean);
-
-  const scored: Array<{ item: EmojiItem; score: number }> = [];
-  const seen = new Set<string>();
-
-  for (const cat of catalog) {
-    for (const item of cat.emojis) {
-      if (seen.has(item.e)) continue;
-      const hay = item.k || item.n.toLowerCase();
-      if (!terms.every((t) => hay.includes(t))) continue;
-
-      seen.add(item.e);
-      let score = 0;
-      const nameLower = item.n.toLowerCase();
-      const sc = (item.s || "").toLowerCase();
-      if (sc === qLower || nameLower === qLower) score += 100;
-      else if (sc.startsWith(qLower) || nameLower.startsWith(qLower)) score += 60;
-      else if (terms.some((t) => nameLower.split(/\s+/).some((w) => w.startsWith(t)))) score += 30;
-      scored.push({ item, score });
-    }
-  }
-
-  scored.sort((a, b) => b.score - a.score);
-  const matches = scored.map((s) => s.item);
+  const matches = searchCatalog(catalog, query);
 
   if (matches.length === 0) {
     const empty = document.createElement("div");

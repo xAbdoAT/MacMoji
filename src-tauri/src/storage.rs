@@ -166,31 +166,16 @@ fn write_json<T: Serialize>(filename: &str, value: &T) {
     let path = dir.join(filename);
     let tmp = dir.join(format!("{}.tmp", filename));
     if let Ok(json) = serde_json::to_string_pretty(value) {
-        if fs::write(&tmp, &json).is_ok() {
-            if fs::rename(&tmp, &path).is_err() {
-                let _ = fs::write(&path, json);
-                let _ = fs::remove_file(&tmp);
-            }
+        if fs::write(&tmp, &json).is_ok() && fs::rename(&tmp, &path).is_err() {
+            let _ = fs::write(&path, json);
+            let _ = fs::remove_file(&tmp);
         }
     }
 }
 
 pub fn load_recent() -> Vec<EmojiItem> {
     let raw: Vec<EmojiItem> = read_json_or("recent.json", Vec::new());
-    let mut seen_bases: HashSet<String> = HashSet::new();
-    let mut deduped = Vec::with_capacity(raw.len());
-    for item in raw {
-        let base_key = item
-            .base
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .unwrap_or(&item.e)
-            .replace('\u{FE0F}', "");
-        if seen_bases.insert(base_key) {
-            deduped.push(item);
-        }
-    }
-    deduped
+    dedupe_recent_items(raw)
 }
 
 pub fn save_recent(recent: &[EmojiItem]) {
@@ -211,4 +196,73 @@ pub fn load_config() -> AppConfig {
 
 pub fn save_config(cfg: &AppConfig) {
     write_json("config.json", cfg);
+}
+
+fn dedupe_recent_items(raw: Vec<EmojiItem>) -> Vec<EmojiItem> {
+    let mut seen_bases: HashSet<String> = HashSet::new();
+    let mut deduped = Vec::with_capacity(raw.len());
+    for item in raw {
+        let base_key = item
+            .base
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&item.e)
+            .replace('\u{FE0F}', "");
+        if seen_bases.insert(base_key) {
+            deduped.push(item);
+        }
+    }
+    deduped
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_config_matches_shipped_defaults() {
+        let cfg = AppConfig::default();
+        assert_eq!(cfg.theme, "dark");
+        assert_eq!(cfg.app_icon, "pearl");
+        assert!(!cfg.win10_blur);
+        assert!(cfg.restore_clipboard);
+        assert!(cfg.always_on_top);
+        assert!(!cfg.show_preview_bar);
+        assert_eq!(cfg.position_mode, "bottom-right");
+        assert!(cfg.auto_check_updates);
+        assert!(cfg.notify_on_update);
+    }
+
+    #[test]
+    fn partial_legacy_json_fills_safe_defaults() {
+        let cfg: AppConfig = serde_json::from_str(r#"{"theme":"light"}"#).unwrap();
+        assert_eq!(cfg.theme, "light");
+        assert_eq!(cfg.app_icon, "pearl");
+        assert!(cfg.restore_clipboard);
+        assert_eq!(cfg.position_mode, "bottom-right");
+    }
+
+    #[test]
+    fn dedupes_skin_variants_sharing_base_or_vs16() {
+        let item = |e: &str, base: Option<&str>| EmojiItem {
+            e: e.to_string(),
+            base: base.map(str::to_string),
+            n: "wave".to_string(),
+            s: "wave".to_string(),
+            k: "wave".to_string(),
+            v: Vec::new(),
+        };
+        let list = vec![
+            item("👋🏽", Some("👋")),
+            item("👋", Some("👋")),
+            item("❤️", Some("❤️")),
+            item("❤", Some("❤")),
+            item("🔥", None),
+        ];
+        let deduped = dedupe_recent_items(list);
+        assert_eq!(deduped.len(), 3);
+        assert_eq!(deduped[0].e, "👋🏽");
+        assert_eq!(deduped[1].e, "❤️");
+        assert_eq!(deduped[2].e, "🔥");
+    }
 }
