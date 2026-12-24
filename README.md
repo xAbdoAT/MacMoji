@@ -104,34 +104,39 @@ Windows' default picker (`Win + .`) steals window focus when clicked, closes sea
 
 ## Roadmap
 
-### Shipped (`v1.0.0`)
-
-- [x] **Focus-Free Pasting** — `WS_EX_NOACTIVATE` + `MA_NOACTIVATE` click-to-paste and active-window backspace without losing cursor focus
-- [x] **iOS / Unicode Order** — All 9 categories in Unicode CLDR order with keyword and `:shortcode:` search
-- [x] **Skin Tones & Memory** — Global default tone plus per-emoji right-click overrides persisted in `%APPDATA%\MacMoji\`
-- [x] **macOS Emoji Pack Manager** — One-click `AppleColorEmoji-Windows.ttf` installer, SHA-256 update checks, and automatic uninstall revert
-- [x] **Polish & Updates** — Clean `seguiemj.ttf` fallback filtering, Pearl / Smoked icons, Dark / Light themes, silent tray startup, and built-in GitHub Releases updater
-
-### Next (`v1.1`)
-
-- [ ] **Clipboard History** — Background Windows clipboard listener (`AddClipboardFormatListener`) saving copied text, links, and screenshots/images in `%APPDATA%\MacMoji\`, with search, pinning, and instant paste
-- [ ] **Customizable Global Hotkey** — Rebind <kbd>Alt</kbd> + <kbd>E</kbd> in Settings to any shortcut combination
-- [ ] **Selection Modes** — Switch between *Paste & Restore Clipboard*, *Copy Only*, and *Paste & Keep in Clipboard*
-- [ ] **Single-Item Recent Removal** — Remove individual emojis from *Frequently Used* via right-click without clearing the full history
-- [ ] **Close Behavior Toggle** — Choose between *Stay open for multi-pick* and *Auto-close after single paste*
-
-### Planned
-
-- [ ] **GIFs Tab** — Trending and searchable GIFs from a public GIF API with direct image or link insertion
-- [ ] **Stickers Tab** — Local and downloadable PNG/WebP sticker packs with one-click image paste
-- [ ] **Kaomoji & Symbols Tab** — Built-in text faces (`¯\_(ツ)_/¯`) and common punctuation/math symbols (`→`, `•`, `—`)
-- [ ] **UI Scale & Window Sizing** — Adjustable interface scaling (`80%–130%`) and compact density presets for 1080p to 4K monitors
-- [ ] **Shortcuts Cheat Sheet** — Built-in quick-reference view inside Settings for mouse, keyboard, and skin-tone gestures
-- [ ] **Portable Release & Settings Backup** — Standalone `macmoji.exe` attached on Releases plus `%APPDATA%\MacMoji\` export and import
-
-### Future
-
-- [ ] **Linux Support** — Cross-platform build integrating `AppleColorEmoji-Linux.ttf` alongside Windows
+- Emoji Engine & Rendering
+  - [x] Unicode CLDR / iOS 9-category ordering and keyword/`:shortcode:` search
+  - [x] Indexed `64px` PNG strike streaming (`emoji_textures_64_v2.pak`)
+  - [x] Dynamic `seguiemj.ttf` (`cmap` / `GSUB`) filtering for clean Windows fallback
+  - [x] Global default skin tone and per-emoji right-click persistence
+  - [ ] Single-item removal from *Frequently Used* via right-click
+  - [ ] Kaomoji and quick symbols tab (text faces, punctuation, math, arrows)
+- Windows Integration & Focus
+  - [x] Non-activating picker window (`WS_EX_NOACTIVATE` + `MA_NOACTIVATE`)
+  - [x] Active-window pasting with clipboard restore and `⌫` backspace
+  - [x] Silent system-tray launch (`--startup`) with WebView2 idle memory trim
+  - [x] DPI-aware positioning (*Corner*, *Cursor*, *Remember Last*)
+  - [ ] Customizable global hotkey (rebind `Alt + E`)
+  - [ ] Explicit selection modes (*Paste & Restore*, *Copy Only*, *Paste & Keep*)
+  - [ ] Optional auto-close after single paste toggle
+- macOS Emoji Pack Manager
+  - [x] Automatic latest release discovery and SHA-256 verification (`samuelngs/apple-emoji-ttf`)
+  - [x] Elevated font install with `PendingFileRenameOperations` uninstall tracking
+  - [x] Auto-clearing reboot banner via volatile Windows session keys (`REG_OPTION_VOLATILE`)
+  - [x] Automatic `seguiemj.ttf` restoration on uninstall (skipped on `/UPDATE`)
+- Clipboard, GIFs & Stickers *(Upcoming)*
+  - [ ] Clipboard history (`AddClipboardFormatListener`) for text, links, and screenshots/images with pinning and search (`v1.1`)
+  - [ ] GIFs tab via a public GIF API with direct image or link insertion
+  - [ ] Stickers tab with local and downloadable PNG/WebP sticker packs
+- UI, Updates & Distribution
+  - [x] Adaptive Windows 11 Acrylic and Windows 10 Glass Card / Live Blur themes
+  - [x] Dark / Light mode and live switchable **Pearl** / **Smoked** app, tray, and shortcut icons
+  - [x] Built-in GitHub Releases app updater with changelog viewer and SHA-256 check
+  - [x] Automated Windows NSIS (`.exe`) and `.msi` builds (`release.yml`)
+  - [ ] UI scale slider (`80%–130%`) and compact grid density presets
+  - [ ] In-app keyboard and gesture cheat sheet
+  - [ ] Standalone portable `macmoji.exe` release asset and `%APPDATA%\MacMoji\` backup export/import
+  - [ ] Linux support (`AppleColorEmoji-Linux.ttf`) *(long-term)*
 
 > Have an idea or found a bug? [Request a feature](https://github.com/xAbdoAT/MacMoji/issues/new?template=feature_request.yml) · [Report a bug](https://github.com/xAbdoAT/MacMoji/issues/new?template=bug_report.yml)
 
