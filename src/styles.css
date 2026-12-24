@@ -135,8 +135,14 @@ body[data-os="win10"][data-glass="blur"] .picker-card {
   }
 }
 
+.picker-card.pre-open {
+  opacity: 0;
+  transform: scale(0.955) translateY(-4px);
+  animation: none;
+}
+
 .picker-card.animate-in {
-  animation: pickerPopIn 155ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: pickerPopIn 145ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 /* ==========================================================================

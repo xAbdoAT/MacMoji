@@ -729,17 +729,16 @@ async function pickEmoji(item: EmojiItem, saveSkin: boolean) {
   }
 }
 
-function triggerOpenAnimation() {
-  pickerCard.classList.remove("animate-in");
-  void pickerCard.offsetWidth;
-  pickerCard.classList.add("animate-in");
-}
+let isHiding = false;
+let openEpoch = 0;
+let lastEscMs = 0;
 
-function onPickerShown() {
+function resetToBrowseStartState() {
   if (settingsOpen) {
     setSettingsOpen(false);
+  } else {
+    hideSkinPopover();
   }
-  triggerOpenAnimation();
   if (searchInput.value) {
     searchInput.value = "";
     clearBtn.classList.remove("visible");
@@ -753,6 +752,66 @@ function onPickerShown() {
   setActiveTab(target);
   const el = document.getElementById("cat-" + target);
   scrollArea.scrollTop = el ? el.offsetTop : 0;
+}
+
+function prepareAndHide(gen?: number) {
+  if (isHiding) return;
+  isHiding = true;
+  const epoch = openEpoch;
+  pickerCard.classList.remove("animate-in");
+  pickerCard.classList.add("pre-open");
+  resetToBrowseStartState();
+  requestAnimationFrame(() => {
+    if (openEpoch !== epoch) return;
+    invoke("hide_picker", gen !== undefined ? { gen } : {}).catch(() =>
+      getCurrentWindow().hide().catch(() => {})
+    );
+  });
+}
+
+function handleEscapeAction() {
+  const now = performance.now();
+  if (now - lastEscMs < 60) return;
+  lastEscMs = now;
+  if (skinPopover.classList.contains("open")) {
+    hideSkinPopover();
+  } else if (settingsOpen) {
+    setSettingsOpen(false);
+  } else if (searchInput.value) {
+    clearBtn.click();
+  } else {
+    prepareAndHide();
+  }
+}
+
+function onPickerShown() {
+  openEpoch++;
+  isHiding = false;
+  if (settingsOpen) {
+    setSettingsOpen(false);
+  }
+  if (searchInput.value) {
+    searchInput.value = "";
+    clearBtn.classList.remove("visible");
+    renderBrowseView();
+  }
+  const target = recent.length > 0 ? "recent" : "smileys";
+  const el = document.getElementById("cat-" + target);
+  if (el && Math.abs(scrollArea.scrollTop - el.offsetTop) > 2) {
+    ignoreScrollUntil = performance.now() + 140;
+    setActiveTab(target);
+    scrollArea.scrollTop = el.offsetTop;
+  }
+
+  if (pickerCard.classList.contains("pre-open")) {
+    requestAnimationFrame(() => {
+      if (isHiding) return;
+      pickerCard.classList.remove("pre-open");
+      pickerCard.classList.add("animate-in");
+    });
+  } else if (!pickerCard.classList.contains("animate-in")) {
+    pickerCard.classList.add("animate-in");
+  }
 }
 
 scrollArea.addEventListener("mouseover", (ev) => {
@@ -852,7 +911,7 @@ settingsDoneBtn.onclick = () => {
 const doHidePicker = (e: Event) => {
   e.preventDefault();
   e.stopPropagation();
-  invoke("hide_picker").catch(() => getCurrentWindow().hide().catch(() => {}));
+  prepareAndHide();
 };
 
 closeBtn.addEventListener("click", doHidePicker);
@@ -1037,15 +1096,7 @@ document.addEventListener("click", () => hideSkinPopover());
 
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
-    if (skinPopover.classList.contains("open")) {
-      hideSkinPopover();
-    } else if (settingsOpen) {
-      setSettingsOpen(false);
-    } else if (searchInput.value) {
-      clearBtn.click();
-    } else {
-      invoke("hide_picker").catch(console.error);
-    }
+    handleEscapeAction();
     return;
   }
 
@@ -1120,10 +1171,21 @@ async function init() {
   activeTab = recent.length > 0 ? "recent" : "smileys";
   renderTabs();
   renderBrowseView();
+  if (!data.isVisible) {
+    pickerCard.classList.add("pre-open");
+  }
   refreshAppUpdateStatus(false);
 
   await listen("picker-shown", () => {
     onPickerShown();
+  });
+
+  await listen<number>("picker-prepare-hide", (event) => {
+    prepareAndHide(event.payload);
+  });
+
+  await listen("picker-escape", () => {
+    handleEscapeAction();
   });
 
   await listen<string>("theme-changed", (event) => {

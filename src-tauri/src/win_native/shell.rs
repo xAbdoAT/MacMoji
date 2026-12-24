@@ -10,15 +10,15 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 use windows_core::Interface;
 use windows_sys::Win32::Foundation::ERROR_SUCCESS;
 use windows_sys::Win32::System::Registry::{
-    RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
-    HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_SZ,
+    RegCloseKey, RegDeleteValueW, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY,
+    KEY_WRITE, REG_DWORD, REG_SZ,
 };
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
 use windows_sys::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
 
 const RUN_SUBKEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const RUN_VALUE: &str = "MacMoji";
-const NSIS_UNINSTALL_SUBKEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\MacMoji";
+const UNINSTALL_ROOT: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
 
 pub fn is_startup_enabled() -> bool {
     let subkey = to_wide(RUN_SUBKEY);
@@ -115,42 +115,155 @@ pub fn ensure_startup_uses_flag() {
     }
 }
 
+unsafe fn reg_read_sz(hkey: HKEY, name: &str) -> Option<String> {
+    let val_name = to_wide(name);
+    let mut buf = [0u16; 520];
+    let mut byte_len = (buf.len() * size_of::<u16>()) as u32;
+    let mut reg_type: u32 = 0;
+    let status = RegQueryValueExW(
+        hkey,
+        val_name.as_ptr(),
+        std::ptr::null_mut(),
+        &mut reg_type,
+        buf.as_mut_ptr() as *mut u8,
+        &mut byte_len,
+    );
+    if status == ERROR_SUCCESS && reg_type == REG_SZ {
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        let val = String::from_utf16_lossy(&buf[..len]);
+        if !val.trim().is_empty() {
+            return Some(val);
+        }
+    }
+    None
+}
+
+unsafe fn reg_read_dword(hkey: HKEY, name: &str) -> Option<u32> {
+    let val_name = to_wide(name);
+    let mut val: u32 = 0;
+    let mut byte_len = size_of::<u32>() as u32;
+    let mut reg_type: u32 = 0;
+    let status = RegQueryValueExW(
+        hkey,
+        val_name.as_ptr(),
+        std::ptr::null_mut(),
+        &mut reg_type,
+        &mut val as *mut u32 as *mut u8,
+        &mut byte_len,
+    );
+    if status == ERROR_SUCCESS && reg_type == REG_DWORD {
+        Some(val)
+    } else {
+        None
+    }
+}
+
+fn normalize_dir_str(raw: &str) -> String {
+    raw.trim()
+        .trim_matches('"')
+        .trim_end_matches(['\\', '/'])
+        .to_ascii_lowercase()
+}
+
+fn inspect_uninstall_hive(root: HKEY, sam_extra: u32, exe_dir_norm: &str) -> Option<bool> {
+    let subkey = to_wide(UNINSTALL_ROOT);
+    let mut parent: HKEY = std::ptr::null_mut();
+    if unsafe { RegOpenKeyExW(root, subkey.as_ptr(), 0, KEY_READ | sam_extra, &mut parent) }
+        != ERROR_SUCCESS
+    {
+        return None;
+    }
+
+    let mut fallback_msi: Option<bool> = None;
+    let mut index = 0u32;
+    loop {
+        let mut name_buf = [0u16; 260];
+        let mut name_len = name_buf.len() as u32;
+        let status = unsafe {
+            RegEnumKeyExW(
+                parent,
+                index,
+                name_buf.as_mut_ptr(),
+                &mut name_len,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        index += 1;
+        if status != ERROR_SUCCESS {
+            break;
+        }
+
+        let mut child: HKEY = std::ptr::null_mut();
+        if unsafe { RegOpenKeyExW(parent, name_buf.as_ptr(), 0, KEY_READ | sam_extra, &mut child) }
+            != ERROR_SUCCESS
+        {
+            continue;
+        }
+
+        let display_name = unsafe { reg_read_sz(child, "DisplayName") };
+        if display_name
+            .as_deref()
+            .map(|d| d.trim().eq_ignore_ascii_case("MacMoji"))
+            .unwrap_or(false)
+        {
+            let is_msi_entry = unsafe { reg_read_dword(child, "WindowsInstaller") } == Some(1);
+            let loc = unsafe { reg_read_sz(child, "InstallLocation") }
+                .map(|s| normalize_dir_str(&s));
+            let uninst = unsafe { reg_read_sz(child, "UninstallString") }
+                .map(|s| s.to_ascii_lowercase());
+            unsafe { RegCloseKey(child) };
+
+            let matches_dir = loc.as_deref() == Some(exe_dir_norm)
+                || uninst
+                    .as_deref()
+                    .map(|u| !exe_dir_norm.is_empty() && u.contains(exe_dir_norm))
+                    .unwrap_or(false);
+            if matches_dir {
+                unsafe { RegCloseKey(parent) };
+                return Some(is_msi_entry);
+            }
+            if is_msi_entry && fallback_msi.is_none() {
+                fallback_msi = Some(true);
+            } else if !is_msi_entry {
+                fallback_msi = Some(false);
+            }
+        } else {
+            unsafe { RegCloseKey(child) };
+        }
+    }
+
+    unsafe { RegCloseKey(parent) };
+    fallback_msi
+}
+
 pub fn detect_msi_install() -> bool {
     let Ok(exe) = std::env::current_exe() else {
         return false;
     };
-    let exe_lower = exe.to_string_lossy().to_ascii_lowercase();
-    if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        let local_lower = local.to_ascii_lowercase();
-        if !local_lower.is_empty() && exe_lower.starts_with(&local_lower) {
-            return false;
+    let exe_dir_norm = exe
+        .parent()
+        .map(|p| normalize_dir_str(&p.to_string_lossy()))
+        .unwrap_or_default();
+
+    for (root, extra) in [
+        (HKEY_CURRENT_USER, 0),
+        (HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY),
+        (HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY),
+    ] {
+        if let Some(found) = inspect_uninstall_hive(root, extra, &exe_dir_norm) {
+            return found;
         }
     }
 
-    // Check if an explicit per-user NSIS key points elsewhere; WiX MSI installs under Program Files
-    let in_program_files = ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"]
+    // Fallback when running outside registered uninstall entries
+    ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"]
         .into_iter()
         .filter_map(|v| std::env::var(v).ok())
         .map(|p| p.to_ascii_lowercase())
-        .any(|p| !p.is_empty() && exe_lower.starts_with(&p));
-
-    if in_program_files {
-        return true;
-    }
-
-    let nsis_key = to_wide(NSIS_UNINSTALL_SUBKEY);
-    let mut hkey: HKEY = std::ptr::null_mut();
-    let has_nsis_key = unsafe {
-        if RegOpenKeyExW(HKEY_CURRENT_USER, nsis_key.as_ptr(), 0, KEY_READ, &mut hkey)
-            == ERROR_SUCCESS
-        {
-            RegCloseKey(hkey);
-            true
-        } else {
-            false
-        }
-    };
-    !has_nsis_key && exe_lower.contains("\\program files")
+        .any(|p| !p.is_empty() && exe_dir_norm.starts_with(&p))
 }
 
 pub fn restart_windows() -> Result<(), String> {
@@ -174,11 +287,6 @@ pub fn set_webview_memory_low(window: &WebviewWindow, low: bool) {
             }
         }
     });
-    if low {
-        unsafe {
-            let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
-        }
-    }
 }
 
 pub fn update_shortcut_icons(ico_path: &Path) {

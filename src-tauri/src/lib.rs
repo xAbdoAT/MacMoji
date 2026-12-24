@@ -57,6 +57,7 @@ struct InitialData {
     app_version: String,
     auto_check_updates: bool,
     notify_on_update: bool,
+    is_visible: bool,
 }
 
 #[derive(Deserialize)]
@@ -135,10 +136,30 @@ fn build_initial_data(state: &AppState) -> InitialData {
         app_version: app_updater::CURRENT_VERSION.to_string(),
         auto_check_updates: config.auto_check_updates,
         notify_on_update: config.notify_on_update,
+        is_visible: state.visible.load(Ordering::SeqCst),
     }
 }
 
 static MEM_GEN: AtomicU64 = AtomicU64::new(0);
+static HIDE_GEN: AtomicU64 = AtomicU64::new(0);
+static ESC_REGISTERED: AtomicBool = AtomicBool::new(false);
+
+fn escape_shortcut() -> Shortcut {
+    Shortcut::new(None, Code::Escape)
+}
+
+fn set_escape_shortcut_active(app: &AppHandle, active: bool) {
+    let esc = escape_shortcut();
+    if active {
+        if !ESC_REGISTERED.swap(true, Ordering::SeqCst)
+            && app.global_shortcut().register(esc).is_err()
+        {
+            ESC_REGISTERED.store(false, Ordering::SeqCst);
+        }
+    } else if ESC_REGISTERED.swap(false, Ordering::SeqCst) {
+        let _ = app.global_shortcut().unregister(esc);
+    }
+}
 
 fn schedule_idle_memory_trim(app: &AppHandle, delay_ms: u64) {
     let gen = MEM_GEN.fetch_add(1, Ordering::SeqCst) + 1;
@@ -165,7 +186,7 @@ fn schedule_idle_memory_trim(app: &AppHandle, delay_ms: u64) {
     });
 }
 
-pub fn show_picker_window(app: &AppHandle) {
+pub fn show_picker_window(app: &AppHandle, restore_focus_from_shell: bool) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
@@ -209,30 +230,71 @@ pub fn show_picker_window(app: &AppHandle) {
     };
 
     MEM_GEN.fetch_add(1, Ordering::SeqCst);
+    HIDE_GEN.fetch_add(1, Ordering::SeqCst);
     win_native::set_webview_memory_low(&window, false);
+
+    // Clicking the tray moves foreground to Shell_TrayWnd; return focus to the target before showing
+    if restore_focus_from_shell && target != 0 && win_native::is_foreground_shell_or_own() {
+        win_native::force_foreground(target);
+    }
 
     state.programmatic_move.store(true, Ordering::SeqCst);
     state.visible.store(true, Ordering::SeqCst);
     win_native::show_picker_noactivate(&window, x, y);
     state.programmatic_move.store(false, Ordering::SeqCst);
+    set_escape_shortcut_active(app, true);
     let _ = app.emit("picker-shown", ());
 }
 
-pub fn hide_picker_window(app: &AppHandle) {
+pub fn hide_picker_window_immediate(app: &AppHandle) {
+    HIDE_GEN.fetch_add(1, Ordering::SeqCst);
+    set_escape_shortcut_active(app, false);
     if let Some(window) = app.get_webview_window("main") {
         let state = app.state::<AppState>();
         state.visible.store(false, Ordering::SeqCst);
         win_native::hide_picker_noactivate(&window);
-        schedule_idle_memory_trim(app, 2500);
+        schedule_idle_memory_trim(app, 15_000);
     }
 }
 
-pub fn toggle_picker_window(app: &AppHandle) {
+pub fn begin_hide_picker_window(app: &AppHandle) {
+    let gen = HIDE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    set_escape_shortcut_active(app, false);
+    let state = app.state::<AppState>();
+    state.visible.store(false, Ordering::SeqCst);
+    let _ = app.emit("picker-prepare-hide", gen);
+
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        if HIDE_GEN.load(Ordering::SeqCst) != gen {
+            return;
+        }
+        let st = handle.state::<AppState>();
+        if st.visible.load(Ordering::SeqCst) {
+            return;
+        }
+        let main_handle = handle.clone();
+        let _ = handle.run_on_main_thread(move || {
+            let st2 = main_handle.state::<AppState>();
+            if !st2.visible.load(Ordering::SeqCst) && HIDE_GEN.load(Ordering::SeqCst) == gen {
+                if let Some(w) = main_handle.get_webview_window("main") {
+                    if win_native::is_picker_hwnd_visible(&w) {
+                        win_native::hide_picker_noactivate(&w);
+                        schedule_idle_memory_trim(&main_handle, 15_000);
+                    }
+                }
+            }
+        });
+    });
+}
+
+pub fn toggle_picker_window(app: &AppHandle, from_tray: bool) {
     let state = app.state::<AppState>();
     if state.visible.load(Ordering::SeqCst) {
-        hide_picker_window(app);
+        begin_hide_picker_window(app);
     } else {
-        show_picker_window(app);
+        show_picker_window(app, from_tray);
     }
 }
 
@@ -520,8 +582,14 @@ fn set_search_active(app: AppHandle, active: bool) {
 }
 
 #[tauri::command]
-fn hide_picker(app: AppHandle) {
-    hide_picker_window(&app);
+fn hide_picker(app: AppHandle, gen: Option<u64>) {
+    if let Some(g) = gen {
+        let state = app.state::<AppState>();
+        if state.visible.load(Ordering::SeqCst) || HIDE_GEN.load(Ordering::SeqCst) != g {
+            return;
+        }
+    }
+    hide_picker_window_immediate(&app);
 }
 
 #[tauri::command]
@@ -657,7 +725,7 @@ pub fn run() {
         })
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if !args.iter().any(|a| a == "--startup") {
-                show_picker_window(app);
+                show_picker_window(app, false);
             }
         }))
         .manage(app_state)
@@ -723,12 +791,21 @@ pub fn run() {
             }
 
             let alt_e = Shortcut::new(Some(Modifiers::ALT), Code::KeyE);
+            let esc = escape_shortcut();
             let shortcut_handle = app.handle().clone();
             app.handle().plugin(
                 tauri_plugin_global_shortcut::Builder::new()
                     .with_handler(move |_app, shortcut, event| {
-                        if event.state == ShortcutState::Pressed && shortcut == &alt_e {
-                            toggle_picker_window(&shortcut_handle);
+                        if event.state != ShortcutState::Pressed {
+                            return;
+                        }
+                        if shortcut == &alt_e {
+                            toggle_picker_window(&shortcut_handle, false);
+                        } else if shortcut == &esc {
+                            let st = shortcut_handle.state::<AppState>();
+                            if st.visible.load(Ordering::SeqCst) {
+                                let _ = shortcut_handle.emit("picker-escape", ());
+                            }
                         }
                     })
                     .build(),
@@ -753,7 +830,7 @@ pub fn run() {
                 .tooltip("MacMoji (Alt+E)")
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id().as_ref() {
-                    "open" => show_picker_window(app),
+                    "open" => show_picker_window(app, true),
                     "toggle_theme" => {
                         let state = app.state::<AppState>();
                         let (new_theme, win10_blur) = {
@@ -784,6 +861,8 @@ pub fn run() {
                         let _ = app.emit("font-reloaded", ());
                     }
                     "quit" => {
+                        set_escape_shortcut_active(app, false);
+                        win_native::flush_pending_clipboard_restore();
                         app.exit(0);
                     }
                     _ => {}
@@ -795,7 +874,7 @@ pub fn run() {
                         ..
                     } = event
                     {
-                        toggle_picker_window(tray.app_handle());
+                        toggle_picker_window(tray.app_handle(), true);
                     }
                 });
 
@@ -818,7 +897,7 @@ pub fn run() {
                 let startup_handle = app.handle().clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_millis(260));
-                    show_picker_window(&startup_handle);
+                    show_picker_window(&startup_handle, false);
                 });
             } else {
                 schedule_idle_memory_trim(app.handle(), 1500);

@@ -295,9 +295,15 @@ pub fn download_and_install(app: AppHandle) {
     }
     let _reset = BusyReset(&app);
 
-    let mut status = get_cached_status(&app);
-    if !status.update_available || status.download_url.is_none() {
-        status = check_for_updates(&app, true);
+    // Always refresh release metadata right before updating so cached status never installs an older release
+    let status = check_for_updates(&app, true);
+    if let Some(err) = &status.error {
+        emit_progress(&app, "error", 0.0, 0.0, 0.0, err);
+        return;
+    }
+    if !status.update_available {
+        emit_progress(&app, "error", 0.0, 0.0, 0.0, "MacMoji is already up to date");
+        return;
     }
 
     let (Some(url), Some(asset_name), Some(expected_sha)) = (
@@ -447,7 +453,10 @@ fn launch_silent_updater_and_exit(app: &AppHandle, installer_path: &Path) -> Res
         .unwrap_or(false);
 
     let install_cmd = if is_msi {
-        format!("msiexec /i \"{}\" /passive", installer_path.to_string_lossy())
+        format!(
+            "msiexec /i \"{}\" /passive /norestart",
+            installer_path.to_string_lossy()
+        )
     } else {
         format!("\"{}\" /S /UPDATE", installer_path.to_string_lossy())
     };
@@ -456,6 +465,10 @@ fn launch_silent_updater_and_exit(app: &AppHandle, installer_path: &Path) -> Res
         "@echo off\r\n\
          timeout /t 2 /nobreak >nul\r\n\
          {}\r\n\
+         if errorlevel 1 (\r\n\
+           del \"%~f0\" >nul 2>&1\r\n\
+           exit /b 1\r\n\
+         )\r\n\
          start \"\" \"{}\"\r\n\
          del \"%~f0\" >nul 2>&1\r\n",
         install_cmd,
@@ -469,6 +482,7 @@ fn launch_silent_updater_and_exit(app: &AppHandle, installer_path: &Path) -> Res
         .spawn()
         .map_err(|e| format!("Failed to start installer: {}", e))?;
 
+    crate::win_native::flush_pending_clipboard_restore();
     app.exit(0);
     Ok(())
 }

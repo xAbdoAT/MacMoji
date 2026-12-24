@@ -55,7 +55,7 @@ Windows' default picker (`Win + .`) steals window focus when clicked, closes sea
 
 ## Highlights
 
-- **Focus-Free Pasting** — Tracks foreground changes via Windows event hooks (`SetWinEventHook`) and sends `Ctrl + V` without activating the picker, optionally restoring copied text, images, rich HTML, or files afterward.
+- **Focus-Free Pasting** — Tracks foreground changes via Windows event hooks (`SetWinEventHook`) and sends `Ctrl + V` without activating the picker, returning focus cleanly after tray opens and optionally restoring common clipboard formats (text, HTML, RTF, `PNG`/`DIB` images, and `CF_HDROP` files up to `64 MB`) afterward with burst debouncing.
 - **One-Click macOS Emoji Pack** — Fetches the latest `AppleColorEmoji-Windows.ttf` release from [`samuelngs/apple-emoji-ttf`](https://github.com/samuelngs/apple-emoji-ttf), enforces SHA-256 verification before UAC installation, checks digests to avoid false updates, and reverts cleanly to `seguiemj.ttf` on demand or uninstall.
 - **Clean Windows Fallback** — Parses `C:\Windows\Fonts\seguiemj.ttf` (`cmap`, `GSUB`, and `rustybuzz` shaping) at load time so missing Unicode boxes and unrendered regional letter flags are hidden when using the default Windows font.
 - **Indexed 64px Texture Cache** — Extracts `64px` PNG strikes into `%APPDATA%\MacMoji\emoji_textures_64_v2.pak` instead of keeping a `250+ MB` font buffer resident in RAM.
@@ -90,7 +90,7 @@ Windows' default picker (`Win + .`) steals window focus when clicked, closes sea
 
 <br />
 
-- **App binaries:** `%LOCALAPPDATA%\MacMoji\`
+- **App binaries:** `%LOCALAPPDATA%\MacMoji\` (NSIS `.exe` installer) or `%ProgramFiles%\MacMoji\` (`.msi` installer)
 - **User data &amp; cache:** `%APPDATA%\MacMoji\` (`config.json`, `recent.json`, `skin_prefs.json`, `emoji_textures_64_v2.pak`)
 - **Reverting to Windows defaults:** Click the trash icon next to **Installed** in Settings, or uninstall MacMoji — the uninstaller automatically restores `Segoe UI Emoji (TrueType)` to `seguiemj.ttf` while preserving your font on in-place app updates (`/UPDATE`).
 - **Network privacy:** Zero telemetry or analytics. Network calls only occur when checking or downloading `samuelngs/apple-emoji-ttf` or `xAbdoAT/MacMoji` releases from GitHub.
@@ -106,7 +106,7 @@ Windows' default picker (`Win + .`) steals window focus when clicked, closes sea
 ## Roadmap
 
 - Emoji Engine & Rendering
-  - [x] Unicode CLDR / iOS 9-category ordering and keyword/`:shortcode:` search
+  - [x] Unicode CLDR / iOS category ordering (8 categories + Frequently Used) and keyword/`:shortcode:` search
   - [x] Indexed `64px` PNG strike streaming (`emoji_textures_64_v2.pak`)
   - [x] Dynamic `seguiemj.ttf` (`cmap` / `GSUB`) filtering for clean Windows fallback
   - [x] Global default skin tone and per-emoji right-click persistence
@@ -145,15 +145,15 @@ Windows' default picker (`Win + .`) steals window focus when clicked, closes sea
 
 ## Build from Source
 
-Requires [Node.js](https://nodejs.org/) (v20+), [Rust](https://rustup.rs/) (stable), Visual Studio C++ Build Tools, and Windows WebView2 Runtime.
+Requires [Node.js](https://nodejs.org/) (v22.18+), [Rust](https://rustup.rs/) (stable), Visual Studio C++ Build Tools, and Windows WebView2 Runtime.
 
 ```bash
-npm install
+npm ci
 npm run tauri dev     # development mode
 npm run tauri build   # release .exe and .msi installers
 ```
 
-Push a version tag (`git tag v1.0.0 && git push origin v1.0.0`) or run the workflow manually in the **Actions** tab to trigger [.github/workflows/release.yml](.github/workflows/release.yml).
+Push a version tag (`git tag v1.0.2 && git push origin v1.0.2`) or run the workflow manually in the **Actions** tab to trigger [.github/workflows/release.yml](.github/workflows/release.yml).
 
 ---
 

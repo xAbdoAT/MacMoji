@@ -2,6 +2,7 @@ use std::ffi::c_void;
 use std::mem::{size_of, transmute, zeroed};
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::thread;
+use std::time::Duration;
 use tauri::WebviewWindow;
 use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
@@ -13,10 +14,10 @@ use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, DefWindowProcW, DispatchMessageW, GetClassNameW, GetCursorPos,
     GetForegroundWindow, GetMessageW, GetWindowLongPtrW, GetWindowThreadProcessId, IsWindow,
-    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage,
-    EVENT_SYSTEM_FOREGROUND, GWLP_WNDPROC, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST,
-    MA_NOACTIVATE, MSG, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
-    SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+    IsWindowVisible, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    TranslateMessage, EVENT_SYSTEM_FOREGROUND, GWLP_WNDPROC, GWL_EXSTYLE, HWND_NOTOPMOST,
+    HWND_TOP, HWND_TOPMOST, MA_NOACTIVATE, MSG, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOW, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
     WM_MOUSEACTIVATE, WNDPROC, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 use windows_version::OsVersion;
@@ -38,6 +39,17 @@ pub fn is_windows_11() -> bool {
 
 pub fn window_hwnd_isize(window: &WebviewWindow) -> isize {
     window.hwnd().map(|h| h.0 as isize).unwrap_or(0)
+}
+
+pub fn is_picker_hwnd_visible(window: &WebviewWindow) -> bool {
+    let hwnd = window
+        .hwnd()
+        .map(|h| h.0 as HWND)
+        .unwrap_or(std::ptr::null_mut());
+    if hwnd.is_null() {
+        return false;
+    }
+    unsafe { IsWindowVisible(hwnd) != 0 }
 }
 
 fn is_shell_or_desktop_window(hwnd: HWND) -> bool {
@@ -62,11 +74,33 @@ fn is_shell_or_desktop_window(hwnd: HWND) -> bool {
     )
 }
 
+fn is_non_target_foreground(hwnd: HWND) -> bool {
+    if hwnd.is_null() {
+        return true;
+    }
+    let ph = PICKER_HWND.load(Ordering::SeqCst);
+    if ph != 0 && (hwnd as isize) == ph {
+        return true;
+    }
+    let mut pid: u32 = 0;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, &mut pid);
+    }
+    if pid == std::process::id() {
+        return true;
+    }
+    is_shell_or_desktop_window(hwnd)
+}
+
+pub fn is_foreground_shell_or_own() -> bool {
+    let fg = unsafe { GetForegroundWindow() };
+    is_non_target_foreground(fg)
+}
+
 pub fn record_foreground_if_target() {
     unsafe {
         let fg = GetForegroundWindow();
-        let ph = PICKER_HWND.load(Ordering::SeqCst);
-        if !fg.is_null() && (fg as isize) != ph && !is_shell_or_desktop_window(fg) {
+        if !fg.is_null() && !is_non_target_foreground(fg) {
             LAST_TARGET_HWND.store(fg as isize, Ordering::SeqCst);
         }
     }
@@ -74,7 +108,12 @@ pub fn record_foreground_if_target() {
 
 pub fn get_last_target_hwnd() -> isize {
     record_foreground_if_target();
-    LAST_TARGET_HWND.load(Ordering::SeqCst)
+    let candidate = LAST_TARGET_HWND.load(Ordering::SeqCst);
+    if candidate != 0 && unsafe { IsWindow(candidate as HWND) } == 0 {
+        LAST_TARGET_HWND.store(0, Ordering::SeqCst);
+        return 0;
+    }
+    candidate
 }
 
 unsafe extern "system" fn foreground_event_proc(
@@ -86,11 +125,8 @@ unsafe extern "system" fn foreground_event_proc(
     _id_event_thread: u32,
     _dwms_event_time: u32,
 ) {
-    if event == EVENT_SYSTEM_FOREGROUND && !hwnd.is_null() {
-        let ph = PICKER_HWND.load(Ordering::SeqCst);
-        if (hwnd as isize) != ph && !is_shell_or_desktop_window(hwnd) {
-            LAST_TARGET_HWND.store(hwnd as isize, Ordering::SeqCst);
-        }
+    if event == EVENT_SYSTEM_FOREGROUND && !hwnd.is_null() && !is_non_target_foreground(hwnd) {
+        LAST_TARGET_HWND.store(hwnd as isize, Ordering::SeqCst);
     }
 }
 
@@ -116,19 +152,27 @@ unsafe extern "system" fn picker_wndproc(
 
 fn apply_ex_styles(hwnd: HWND, no_activate: bool, topmost: bool) {
     unsafe {
-        let mut ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        ex |= WS_EX_TOOLWINDOW as isize;
+        let cur_ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let mut desired_ex = cur_ex | (WS_EX_TOOLWINDOW as isize);
         if no_activate {
-            ex |= WS_EX_NOACTIVATE as isize;
+            desired_ex |= WS_EX_NOACTIVATE as isize;
         } else {
-            ex &= !(WS_EX_NOACTIVATE as isize);
+            desired_ex &= !(WS_EX_NOACTIVATE as isize);
         }
         if topmost {
-            ex |= WS_EX_TOPMOST as isize;
+            desired_ex |= WS_EX_TOPMOST as isize;
         } else {
-            ex &= !(WS_EX_TOPMOST as isize);
+            desired_ex &= !(WS_EX_TOPMOST as isize);
         }
-        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
+
+        let prev_topmost = (cur_ex & (WS_EX_TOPMOST as isize)) != 0;
+        if desired_ex == cur_ex && prev_topmost == topmost {
+            return;
+        }
+
+        if desired_ex != cur_ex {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired_ex);
+        }
         let insert_after = if topmost { HWND_TOPMOST } else { HWND_NOTOPMOST };
         SetWindowPos(
             hwnd,
@@ -176,7 +220,10 @@ pub fn init_noactivate_picker(window: &WebviewWindow, always_on_top: bool) {
                 WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
             );
             if hook.is_null() {
-                return;
+                loop {
+                    record_foreground_if_target();
+                    thread::sleep(Duration::from_millis(120));
+                }
             }
             let mut msg: MSG = zeroed();
             while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
@@ -239,7 +286,6 @@ pub fn show_picker_noactivate(window: &WebviewWindow, x: i32, y: i32) {
             0,
             SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
         );
-        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     }
 }
 
@@ -254,7 +300,6 @@ pub fn hide_picker_noactivate(window: &WebviewWindow) {
             ShowWindow(hwnd, SW_HIDE);
         }
     }
-    let _ = window.hide();
 }
 
 pub fn apply_native_appearance(window: &WebviewWindow, is_light: bool, win10_blur: bool) {
@@ -347,17 +392,22 @@ pub fn force_foreground(hwnd_raw: isize) -> bool {
 pub fn ensure_target_focused_if_needed(window: Option<&WebviewWindow>, fallback_target: isize) {
     let picker_hwnd = PICKER_HWND.load(Ordering::SeqCst);
     let was_activated = ALLOW_ACTIVATE.load(Ordering::SeqCst);
-    let fg = unsafe { GetForegroundWindow() as isize };
+    let fg = unsafe { GetForegroundWindow() };
 
-    if was_activated || (picker_hwnd != 0 && fg == picker_hwnd) {
-        if let Some(w) = window {
-            set_search_activation(w, false);
-        } else {
-            ALLOW_ACTIVATE.store(false, Ordering::SeqCst);
+    if was_activated || (picker_hwnd != 0 && (fg as isize) == picker_hwnd) || is_non_target_foreground(fg) {
+        if was_activated {
+            if let Some(w) = window {
+                set_search_activation(w, false);
+            } else {
+                ALLOW_ACTIVATE.store(false, Ordering::SeqCst);
+            }
         }
-        if fallback_target != 0 && fallback_target != picker_hwnd {
+        if fallback_target != 0
+            && fallback_target != picker_hwnd
+            && !is_non_target_foreground(fallback_target as HWND)
+        {
             force_foreground(fallback_target);
-            thread::sleep(std::time::Duration::from_millis(45));
+            thread::sleep(Duration::from_millis(45));
         }
     }
 }

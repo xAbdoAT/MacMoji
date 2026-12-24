@@ -32,6 +32,7 @@ export interface InitialData {
   appVersion: string;
   autoCheckUpdates: boolean;
   notifyOnUpdate: boolean;
+  isVisible?: boolean;
 }
 
 export interface AppUpdateStatus {

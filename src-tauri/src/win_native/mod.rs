@@ -8,13 +8,13 @@ mod font_sys;
 mod shell;
 
 #[cfg(target_os = "windows")]
-pub use clipboard::{paste_emoji_to_target, send_backspace_to_target};
+pub use clipboard::{flush_pending_clipboard_restore, paste_emoji_to_target, send_backspace_to_target};
 #[cfg(target_os = "windows")]
 pub use focus::{
     apply_native_appearance, calc_bottom_right_position, calc_picker_position,
-    clamp_position_to_monitor, get_last_target_hwnd, hide_picker_noactivate, init_noactivate_picker,
-    is_windows_11, set_always_on_top, set_search_activation, show_picker_noactivate,
-    window_hwnd_isize,
+    clamp_position_to_monitor, force_foreground, get_last_target_hwnd, hide_picker_noactivate,
+    init_noactivate_picker, is_foreground_shell_or_own, is_picker_hwnd_visible, is_windows_11,
+    set_always_on_top, set_search_activation, show_picker_noactivate, window_hwnd_isize,
 };
 #[cfg(target_os = "windows")]
 pub use font_sys::{
@@ -61,6 +61,16 @@ mod imp {
     pub fn window_hwnd_isize(_window: &WebviewWindow) -> isize {
         0
     }
+    pub fn is_foreground_shell_or_own() -> bool {
+        false
+    }
+    pub fn is_picker_hwnd_visible(_window: &WebviewWindow) -> bool {
+        false
+    }
+    pub fn force_foreground(_hwnd: isize) -> bool {
+        false
+    }
+    pub fn flush_pending_clipboard_restore() {}
     pub fn init_noactivate_picker(_window: &WebviewWindow, _always_on_top: bool) {}
     pub fn set_always_on_top(_window: &WebviewWindow, _enabled: bool) {}
     pub fn set_search_activation(_window: &WebviewWindow, _active: bool) {}
