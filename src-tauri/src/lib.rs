@@ -1,0 +1,748 @@
+mod font_engine;
+mod font_pack;
+mod storage;
+mod win_native;
+
+use font_engine::FontEngine;
+use font_pack::FontPackStatus;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use storage::{
+    load_config, load_recent, load_skin_prefs, migrate_legacy_data_if_needed, save_config,
+    save_recent, save_skin_prefs, AppConfig, EmojiCategory, EmojiItem,
+};
+use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+
+pub struct AppState {
+    pub font: RwLock<Arc<FontEngine>>,
+    pub recent: Mutex<Vec<EmojiItem>>,
+    pub skin_prefs: Mutex<HashMap<String, String>>,
+    pub config: Mutex<AppConfig>,
+    pub prev_hwnd: AtomicIsize,
+    pub visible: AtomicBool,
+    pub programmatic_move: AtomicBool,
+    pub font_busy: AtomicBool,
+    pub action_lock: Mutex<()>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InitialData {
+    categories: Vec<EmojiCategory>,
+    recent: Vec<EmojiItem>,
+    skin_prefs: HashMap<String, String>,
+    theme: String,
+    app_icon: String,
+    win10_blur: bool,
+    always_on_top: bool,
+    show_preview_bar: bool,
+    restore_clipboard: bool,
+    default_skin_tone: u8,
+    startup_enabled: bool,
+    is_win11: bool,
+    has_hd_font: bool,
+    font_path: Option<String>,
+    pending_restart: bool,
+    installed_font_tag: Option<String>,
+    position_mode: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SelectPayload {
+    e: String,
+    base: String,
+    n: String,
+    s: String,
+    k: String,
+    v: Vec<String>,
+    save_skin: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SelectResponse {
+    recent: Vec<EmojiItem>,
+    skin_prefs: HashMap<String, String>,
+}
+
+pub(crate) fn sync_pending_restart(cfg: &mut AppConfig) {
+    if cfg.pending_restart && !win_native::has_pending_restart_session() {
+        cfg.pending_restart = false;
+        save_config(cfg);
+    }
+}
+
+pub fn cli_elevated_install(path: &str) -> bool {
+    win_native::perform_elevated_font_install(std::path::Path::new(path)).is_ok()
+}
+
+pub fn cli_elevated_uninstall() -> bool {
+    win_native::perform_elevated_font_uninstall().is_ok()
+}
+
+pub fn cli_request_uninstall() -> bool {
+    win_native::uninstall_system_font_elevated().is_ok()
+}
+
+fn build_initial_data(state: &AppState) -> InitialData {
+    let font = state.font.read().unwrap().clone();
+    let recent: Vec<EmojiItem> = state
+        .recent
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|r| font.has_emoji(&r.e))
+        .cloned()
+        .collect();
+    let skin_prefs = state.skin_prefs.lock().unwrap().clone();
+    let config = {
+        let mut cfg = state.config.lock().unwrap();
+        sync_pending_restart(&mut cfg);
+        cfg.clone()
+    };
+
+    InitialData {
+        categories: font.categories.clone(),
+        recent,
+        skin_prefs,
+        theme: config.theme,
+        app_icon: config.app_icon,
+        win10_blur: config.win10_blur,
+        always_on_top: config.always_on_top,
+        show_preview_bar: config.show_preview_bar,
+        restore_clipboard: config.restore_clipboard,
+        default_skin_tone: config.default_skin_tone,
+        startup_enabled: win_native::is_startup_enabled(),
+        is_win11: win_native::is_windows_11(),
+        has_hd_font: font.has_hd_font(),
+        font_path: font.font_path.clone(),
+        pending_restart: config.pending_restart,
+        installed_font_tag: config.installed_font_tag,
+        position_mode: config.position_mode,
+    }
+}
+
+pub fn show_picker_window(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let state = app.state::<AppState>();
+
+    let target = win_native::get_last_target_hwnd();
+    let picker_hwnd = win_native::window_hwnd_isize(&window);
+    if target != 0 && target != picker_hwnd {
+        state.prev_hwnd.store(target, Ordering::SeqCst);
+    }
+
+    let (w, h) = match window.outer_size() {
+        Ok(size) => (size.width as i32, size.height as i32),
+        Err(_) => (448, 540),
+    };
+
+    let (pos_mode, last_x, last_y, win10_blur) = {
+        let cfg = state.config.lock().unwrap();
+        (cfg.position_mode.clone(), cfg.last_x, cfg.last_y, cfg.win10_blur)
+    };
+
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let is_padded_card = !win_native::is_windows_11() && !win10_blur;
+    let edge_margin = if is_padded_card {
+        ((6.0 - 14.0) * scale).round() as i32
+    } else {
+        (6.0 * scale).round() as i32
+    };
+
+    let (x, y) = match pos_mode.as_str() {
+        "cursor" => win_native::calc_picker_position(w, h).unwrap_or((120, 120)),
+        "bottom-right" => {
+            win_native::calc_bottom_right_position(w, h, edge_margin).unwrap_or((120, 120))
+        }
+        _ => match (last_x, last_y) {
+            (Some(lx), Some(ly)) => {
+                win_native::clamp_position_to_monitor(lx, ly, w, h, edge_margin)
+            }
+            _ => win_native::calc_bottom_right_position(w, h, edge_margin).unwrap_or((120, 120)),
+        },
+    };
+
+    state.programmatic_move.store(true, Ordering::SeqCst);
+    state.visible.store(true, Ordering::SeqCst);
+    win_native::show_picker_noactivate(&window, x, y);
+    state.programmatic_move.store(false, Ordering::SeqCst);
+    let _ = app.emit("picker-shown", ());
+}
+
+pub fn hide_picker_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let state = app.state::<AppState>();
+        state.visible.store(false, Ordering::SeqCst);
+        win_native::hide_picker_noactivate(&window);
+    }
+}
+
+pub fn toggle_picker_window(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    if state.visible.load(Ordering::SeqCst) {
+        hide_picker_window(app);
+    } else {
+        show_picker_window(app);
+    }
+}
+
+#[tauri::command]
+fn get_initial_data(state: State<'_, AppState>) -> InitialData {
+    build_initial_data(&state)
+}
+
+#[tauri::command]
+fn reload_font(state: State<'_, AppState>) -> InitialData {
+    let fresh = Arc::new(FontEngine::load());
+    if let Ok(mut guard) = state.font.write() {
+        *guard = fresh;
+    }
+    build_initial_data(&state)
+}
+
+#[tauri::command]
+fn get_font_pack_status(app: AppHandle) -> FontPackStatus {
+    font_pack::get_local_status(&app)
+}
+
+#[tauri::command]
+async fn check_font_pack_updates(app: AppHandle) -> FontPackStatus {
+    tauri::async_runtime::spawn_blocking(move || font_pack::check_status_with_remote(&app))
+        .await
+        .unwrap_or_else(|_| FontPackStatus {
+            installed: false,
+            system_applied: false,
+            installed_tag: None,
+            latest_tag: None,
+            latest_name: None,
+            latest_size_mb: None,
+            update_available: false,
+            pending_restart: false,
+            busy: false,
+        })
+}
+
+#[tauri::command]
+fn install_mac_emoji_pack(app: AppHandle) {
+    std::thread::spawn(move || {
+        font_pack::run_install_pack(app);
+    });
+}
+
+#[tauri::command]
+async fn uninstall_mac_emoji_pack(app: AppHandle) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || font_pack::run_uninstall_pack(app))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn dismiss_restart_prompt(state: State<'_, AppState>) {
+    let mut cfg = state.config.lock().unwrap();
+    cfg.pending_restart = false;
+    save_config(&cfg);
+    win_native::clear_pending_restart_session();
+}
+
+#[tauri::command]
+fn restart_windows_now(state: State<'_, AppState>) -> Result<(), String> {
+    {
+        let mut cfg = state.config.lock().unwrap();
+        cfg.pending_restart = false;
+        save_config(&cfg);
+    }
+    win_native::clear_pending_restart_session();
+    win_native::restart_windows()
+}
+
+fn apply_app_icon(app: &AppHandle, variant: &str, update_shortcuts: bool) {
+    const PEARL_PNG: &[u8] = include_bytes!("../icons/variants/pearl.png");
+    const SMOKED_PNG: &[u8] = include_bytes!("../icons/variants/smoked.png");
+    const PEARL_ICO: &[u8] = include_bytes!("../icons/variants/pearl.ico");
+    const SMOKED_ICO: &[u8] = include_bytes!("../icons/variants/smoked.ico");
+
+    let is_smoked = variant == "smoked";
+    let png_bytes = if is_smoked { SMOKED_PNG } else { PEARL_PNG };
+    if let Ok(img) = tauri::image::Image::from_bytes(png_bytes) {
+        if let Some(tray) = app.tray_by_id("macmoji-tray") {
+            let _ = tray.set_icon(Some(img.clone()));
+        }
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.set_icon(img);
+        }
+    }
+
+    if update_shortcuts {
+        let ico_name = if is_smoked { "smoked.ico" } else { "pearl.ico" };
+        let ico_bytes = if is_smoked { SMOKED_ICO } else { PEARL_ICO };
+        std::thread::spawn(move || {
+            let dir = storage::data_dir().join("icons");
+            let _ = std::fs::create_dir_all(&dir);
+            let ico_path = dir.join(ico_name);
+            let _ = std::fs::write(&ico_path, ico_bytes);
+            win_native::update_shortcut_icons(&ico_path);
+        });
+    }
+}
+
+#[tauri::command]
+fn set_app_icon(app: AppHandle, state: State<'_, AppState>, icon: String) {
+    let normalized = if icon == "smoked" {
+        "smoked".to_string()
+    } else {
+        "pearl".to_string()
+    };
+    {
+        let mut cfg = state.config.lock().unwrap();
+        cfg.app_icon = normalized.clone();
+        save_config(&cfg);
+    }
+    apply_app_icon(&app, &normalized, true);
+}
+
+#[tauri::command]
+fn set_theme(app: AppHandle, state: State<'_, AppState>, theme: String) {
+    let is_light = theme == "light";
+    let win10_blur = {
+        let mut cfg = state.config.lock().unwrap();
+        cfg.theme = if is_light {
+            "light".to_string()
+        } else {
+            "dark".to_string()
+        };
+        save_config(&cfg);
+        cfg.win10_blur
+    };
+
+    if let Some(window) = app.get_webview_window("main") {
+        win_native::apply_native_appearance(&window, is_light, win10_blur);
+    }
+}
+
+#[tauri::command]
+fn set_win10_blur(app: AppHandle, state: State<'_, AppState>, enabled: bool) {
+    let is_light = {
+        let mut cfg = state.config.lock().unwrap();
+        cfg.win10_blur = enabled;
+        save_config(&cfg);
+        cfg.theme == "light"
+    };
+
+    if let Some(window) = app.get_webview_window("main") {
+        win_native::apply_native_appearance(&window, is_light, enabled);
+    }
+}
+
+#[tauri::command]
+fn set_always_on_top(app: AppHandle, state: State<'_, AppState>, enabled: bool) {
+    {
+        let mut cfg = state.config.lock().unwrap();
+        cfg.always_on_top = enabled;
+        save_config(&cfg);
+    }
+    if let Some(window) = app.get_webview_window("main") {
+        win_native::set_always_on_top(&window, enabled);
+    }
+}
+
+#[tauri::command]
+fn set_show_preview_bar(state: State<'_, AppState>, enabled: bool) {
+    let mut cfg = state.config.lock().unwrap();
+    cfg.show_preview_bar = enabled;
+    save_config(&cfg);
+}
+
+#[tauri::command]
+fn set_restore_clipboard(state: State<'_, AppState>, enabled: bool) {
+    let mut cfg = state.config.lock().unwrap();
+    cfg.restore_clipboard = enabled;
+    save_config(&cfg);
+}
+
+#[tauri::command]
+fn set_position_mode(state: State<'_, AppState>, mode: String) {
+    let mut cfg = state.config.lock().unwrap();
+    cfg.position_mode = match mode.as_str() {
+        "cursor" | "bottom-right" | "smart" => mode,
+        _ => "bottom-right".to_string(),
+    };
+    if cfg.position_mode == "bottom-right" {
+        cfg.last_x = None;
+        cfg.last_y = None;
+    }
+    save_config(&cfg);
+}
+
+#[tauri::command]
+fn set_startup_enabled(enabled: bool) -> bool {
+    win_native::set_startup_enabled(enabled);
+    win_native::is_startup_enabled()
+}
+
+#[tauri::command]
+fn set_default_skin_tone(state: State<'_, AppState>, tone: u8) -> SelectResponse {
+    let clamped = if tone > 5 { 0 } else { tone };
+    {
+        let mut cfg = state.config.lock().unwrap();
+        cfg.default_skin_tone = clamped;
+        save_config(&cfg);
+    }
+
+    let updated_skin = {
+        let mut prefs = state.skin_prefs.lock().unwrap();
+        prefs.clear();
+        save_skin_prefs(&prefs);
+        prefs.clone()
+    };
+
+    let updated_recent = {
+        let mut rec = state.recent.lock().unwrap();
+        for item in rec.iter_mut() {
+            if !item.v.is_empty() {
+                let base_seq = item
+                    .base
+                    .clone()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| item.e.clone());
+                if clamped == 0 {
+                    item.e = base_seq;
+                } else if let Some(var) = item.v.get((clamped - 1) as usize) {
+                    item.e = var.clone();
+                }
+            }
+        }
+        save_recent(&rec);
+        rec.clone()
+    };
+
+    SelectResponse {
+        recent: updated_recent,
+        skin_prefs: updated_skin,
+    }
+}
+
+#[tauri::command]
+fn clear_recent(state: State<'_, AppState>) -> Vec<EmojiItem> {
+    let mut rec = state.recent.lock().unwrap();
+    rec.clear();
+    save_recent(&rec);
+    rec.clone()
+}
+
+#[tauri::command]
+fn set_search_active(app: AppHandle, active: bool) {
+    if let Some(window) = app.get_webview_window("main") {
+        win_native::set_search_activation(&window, active);
+    }
+}
+
+#[tauri::command]
+fn hide_picker(app: AppHandle) {
+    hide_picker_window(&app);
+}
+
+#[tauri::command]
+fn select_emoji(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    payload: SelectPayload,
+) -> SelectResponse {
+    let emoji_char = payload.e.clone();
+    let base_char = if payload.base.is_empty() {
+        payload.e.clone()
+    } else {
+        payload.base.clone()
+    };
+    let base_norm = base_char.replace('\u{FE0F}', "");
+
+    let updated_skin = {
+        let mut prefs = state.skin_prefs.lock().unwrap();
+        if payload.save_skin && !base_char.is_empty() {
+            prefs.insert(base_char.clone(), emoji_char.clone());
+            save_skin_prefs(&prefs);
+        }
+        prefs.clone()
+    };
+
+    let updated_recent = {
+        let mut rec = state.recent.lock().unwrap();
+        rec.retain(|r| {
+            let r_base = r
+                .base
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&r.e)
+                .replace('\u{FE0F}', "");
+            r_base != base_norm && r.e != emoji_char
+        });
+        rec.insert(
+            0,
+            EmojiItem {
+                e: emoji_char.clone(),
+                base: Some(base_char),
+                n: payload.n,
+                s: payload.s,
+                k: payload.k,
+                v: payload.v,
+            },
+        );
+        if rec.len() > 36 {
+            rec.truncate(36);
+        }
+        save_recent(&rec);
+        rec.clone()
+    };
+
+    let restore_clip = state.config.lock().unwrap().restore_clipboard;
+    let target_hwnd = state.prev_hwnd.load(Ordering::SeqCst);
+    let win = app.get_webview_window("main");
+    let handle = app.clone();
+
+    std::thread::spawn(move || {
+        let st = handle.state::<AppState>();
+        let _guard = st.action_lock.lock().unwrap();
+        win_native::paste_emoji_to_target(win, target_hwnd, emoji_char, restore_clip);
+    });
+
+    SelectResponse {
+        recent: updated_recent,
+        skin_prefs: updated_skin,
+    }
+}
+
+#[tauri::command]
+fn send_backspace(app: AppHandle, state: State<'_, AppState>) {
+    let target_hwnd = state.prev_hwnd.load(Ordering::SeqCst);
+    let win = app.get_webview_window("main");
+    let handle = app.clone();
+
+    std::thread::spawn(move || {
+        let st = handle.state::<AppState>();
+        let _guard = st.action_lock.lock().unwrap();
+        win_native::send_backspace_to_target(win, target_hwnd);
+    });
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    migrate_legacy_data_if_needed();
+
+    let font_engine = Arc::new(FontEngine::load());
+    let mut initial_recent = load_recent();
+    let before_len = initial_recent.len();
+    initial_recent.retain(|r| font_engine.has_emoji(&r.e));
+    if initial_recent.len() != before_len {
+        save_recent(&initial_recent);
+    }
+
+    let mut initial_cfg = load_config();
+    if !initial_cfg.startup_initialized {
+        win_native::set_startup_enabled(true);
+        initial_cfg.startup_initialized = true;
+        save_config(&initial_cfg);
+    } else {
+        win_native::ensure_startup_uses_flag();
+    }
+
+    let app_state = AppState {
+        font: RwLock::new(font_engine),
+        recent: Mutex::new(initial_recent),
+        skin_prefs: Mutex::new(load_skin_prefs()),
+        config: Mutex::new(initial_cfg),
+        prev_hwnd: AtomicIsize::new(0),
+        visible: AtomicBool::new(false),
+        programmatic_move: AtomicBool::new(false),
+        font_busy: AtomicBool::new(false),
+        action_lock: Mutex::new(()),
+    };
+
+    tauri::Builder::default()
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Moved(pos) = event {
+                let st = window.app_handle().state::<AppState>();
+                if st.visible.load(Ordering::SeqCst) && !st.programmatic_move.load(Ordering::SeqCst) {
+                    let mut cfg = st.config.lock().unwrap();
+                    if cfg.position_mode == "smart" {
+                        cfg.last_x = Some(pos.x);
+                        cfg.last_y = Some(pos.y);
+                        save_config(&cfg);
+                    }
+                }
+            }
+        })
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !args.iter().any(|a| a == "--startup") {
+                show_picker_window(app);
+            }
+        }))
+        .manage(app_state)
+        .register_uri_scheme_protocol("emoji", |ctx, request| {
+            let raw_path = request.uri().path();
+            let key = raw_path
+                .trim_start_matches('/')
+                .trim_end_matches(".png")
+                .to_lowercase();
+
+            let font = ctx.app_handle().state::<AppState>().font.read().unwrap().clone();
+            if let Some(png) = font.get_png_bytes(&key) {
+                tauri::http::Response::builder()
+                    .status(200)
+                    .header("Content-Type", "image/png")
+                    .header("Cache-Control", "public, max-age=31536000, immutable")
+                    .header("Access-Control-Allow-Origin", "*")
+                    .body(png)
+                    .unwrap()
+            } else {
+                tauri::http::Response::builder()
+                    .status(404)
+                    .header("Access-Control-Allow-Origin", "*")
+                    .body(Vec::new())
+                    .unwrap()
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_initial_data,
+            reload_font,
+            get_font_pack_status,
+            check_font_pack_updates,
+            install_mac_emoji_pack,
+            uninstall_mac_emoji_pack,
+            dismiss_restart_prompt,
+            restart_windows_now,
+            set_app_icon,
+            set_theme,
+            set_win10_blur,
+            set_always_on_top,
+            set_show_preview_bar,
+            set_restore_clipboard,
+            set_position_mode,
+            set_startup_enabled,
+            set_default_skin_tone,
+            clear_recent,
+            set_search_active,
+            hide_picker,
+            select_emoji,
+            send_backspace,
+        ])
+        .setup(|app| {
+            if let Some(window) = app.get_webview_window("main") {
+                let state = app.state::<AppState>();
+                let cfg = state.config.lock().unwrap().clone();
+                win_native::init_noactivate_picker(&window, cfg.always_on_top);
+                win_native::apply_native_appearance(&window, cfg.theme == "light", cfg.win10_blur);
+            }
+
+            let alt_e = Shortcut::new(Some(Modifiers::ALT), Code::KeyE);
+            let shortcut_handle = app.handle().clone();
+            app.handle().plugin(
+                tauri_plugin_global_shortcut::Builder::new()
+                    .with_handler(move |_app, shortcut, event| {
+                        if event.state == ShortcutState::Pressed && shortcut == &alt_e {
+                            toggle_picker_window(&shortcut_handle);
+                        }
+                    })
+                    .build(),
+            )?;
+            let _ = app.global_shortcut().register(alt_e);
+
+            let open_item =
+                MenuItemBuilder::with_id("open", "Open MacMoji (Alt+E)").build(app)?;
+            let theme_item =
+                MenuItemBuilder::with_id("toggle_theme", "Toggle Dark / Light Mode").build(app)?;
+            let reload_item =
+                MenuItemBuilder::with_id("reload_font", "Reload Emoji Pack").build(app)?;
+            let sep = PredefinedMenuItem::separator(app)?;
+            let quit_item = MenuItemBuilder::with_id("quit", "Quit").build(app)?;
+
+            let tray_menu = MenuBuilder::new(app)
+                .items(&[&open_item, &theme_item, &reload_item, &sep, &quit_item])
+                .build()?;
+
+            let mut tray_builder = TrayIconBuilder::with_id("macmoji-tray")
+                .menu(&tray_menu)
+                .tooltip("MacMoji (Alt+E)")
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "open" => show_picker_window(app),
+                    "toggle_theme" => {
+                        let state = app.state::<AppState>();
+                        let (new_theme, win10_blur) = {
+                            let mut cfg = state.config.lock().unwrap();
+                            cfg.theme = if cfg.theme == "light" {
+                                "dark".to_string()
+                            } else {
+                                "light".to_string()
+                            };
+                            save_config(&cfg);
+                            (cfg.theme.clone(), cfg.win10_blur)
+                        };
+                        if let Some(window) = app.get_webview_window("main") {
+                            win_native::apply_native_appearance(
+                                &window,
+                                new_theme == "light",
+                                win10_blur,
+                            );
+                        }
+                        let _ = app.emit("theme-changed", new_theme);
+                    }
+                    "reload_font" => {
+                        let state = app.state::<AppState>();
+                        let fresh = Arc::new(FontEngine::load());
+                        if let Ok(mut guard) = state.font.write() {
+                            *guard = fresh;
+                        }
+                        let _ = app.emit("font-reloaded", ());
+                    }
+                    "quit" => {
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        toggle_picker_window(tray.app_handle());
+                    }
+                });
+
+            if let Some(icon) = app.default_window_icon().cloned() {
+                tray_builder = tray_builder.icon(icon);
+            }
+            tray_builder.build(app)?;
+
+            let saved_icon = {
+                let state = app.state::<AppState>();
+                let cfg = state.config.lock().unwrap();
+                cfg.app_icon.clone()
+            };
+            if saved_icon != "pearl" {
+                apply_app_icon(app.handle(), &saved_icon, true);
+            }
+
+            let launched_at_startup = std::env::args().any(|a| a == "--startup");
+            if !launched_at_startup {
+                let startup_handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(260));
+                    show_picker_window(&startup_handle);
+                });
+            }
+
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running MacMoji");
+}

@@ -1,0 +1,1186 @@
+:root {
+  /* Authentic macOS Sonoma / Sequoia Dark Vibrancy Palette */
+  --card-bg: rgba(28, 28, 32, 0.88);
+  --card-bg-native-blur: rgba(24, 24, 28, 0.48);
+  --surface-elev: rgba(255, 255, 255, 0.075);
+  --surface-elev-strong: rgba(44, 44, 48, 0.94);
+  --hover-bg: rgba(255, 255, 255, 0.12);
+  --active-bg: rgba(255, 255, 255, 0.18);
+  --header-sticky: rgba(28, 28, 32, 0.96);
+  --dock-bg: rgba(22, 22, 26, 0.56);
+  --border-outer: rgba(255, 255, 255, 0.13);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --specular-top: rgba(255, 255, 255, 0.18);
+  --text-primary: #f5f5f7;
+  --text-secondary: rgba(235, 235, 245, 0.58);
+  --text-tertiary: rgba(235, 235, 245, 0.38);
+  --accent: #0a84ff;
+  --accent-soft: rgba(10, 132, 255, 0.22);
+  --focus-ring: rgba(10, 132, 255, 0.88);
+  --shadow-card:
+    0 18px 42px rgba(0, 0, 0, 0.52),
+    0 4px 12px rgba(0, 0, 0, 0.34);
+  --popover-bg: rgba(42, 42, 47, 0.96);
+  --popover-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.55),
+    0 2px 8px rgba(0, 0, 0, 0.35);
+  --scrollbar-thumb: rgba(255, 255, 255, 0.18);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.32);
+  --fallback-emoji-font: "Apple Color Emoji", "Segoe UI Emoji", sans-serif;
+}
+
+body.light {
+  /* Authentic macOS Sonoma / Sequoia Light Vibrancy Palette */
+  --card-bg: rgba(248, 248, 251, 0.92);
+  --card-bg-native-blur: rgba(248, 248, 252, 0.58);
+  --surface-elev: rgba(0, 0, 0, 0.055);
+  --surface-elev-strong: rgba(242, 242, 247, 0.96);
+  --hover-bg: rgba(0, 0, 0, 0.075);
+  --active-bg: rgba(0, 0, 0, 0.115);
+  --header-sticky: rgba(248, 248, 251, 0.96);
+  --dock-bg: rgba(238, 238, 244, 0.65);
+  --border-outer: rgba(0, 0, 0, 0.12);
+  --border-subtle: rgba(0, 0, 0, 0.075);
+  --specular-top: rgba(255, 255, 255, 0.85);
+  --text-primary: #1d1d1f;
+  --text-secondary: rgba(29, 29, 31, 0.56);
+  --text-tertiary: rgba(29, 29, 31, 0.38);
+  --accent: #007aff;
+  --accent-soft: rgba(0, 122, 255, 0.15);
+  --focus-ring: rgba(0, 122, 255, 0.85);
+  --shadow-card:
+    0 18px 40px rgba(0, 0, 0, 0.22),
+    0 3px 10px rgba(0, 0, 0, 0.12);
+  --popover-bg: rgba(252, 252, 255, 0.97);
+  --popover-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.20),
+    0 2px 8px rgba(0, 0, 0, 0.10);
+  --scrollbar-thumb: rgba(0, 0, 0, 0.17);
+  --scrollbar-thumb-hover: rgba(0, 0, 0, 0.30);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* ==========================================================================
+   Adaptive OS Window Shell (Win10 Anti-Aliased Card vs Win11 Native Acrylic)
+   ========================================================================== */
+.window-shell {
+  width: 100vw;
+  height: 100vh;
+  padding: 14px;
+  display: flex;
+}
+
+.picker-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  border-radius: 16px;
+  background: var(--card-bg);
+  border: 1px solid var(--border-outer);
+  box-shadow:
+    var(--shadow-card),
+    inset 0 1px 0 var(--specular-top);
+  overflow: hidden;
+  transform-origin: center top;
+}
+
+body[data-os="win11"] .window-shell,
+body[data-os="win10"][data-glass="blur"] .window-shell {
+  padding: 0;
+}
+
+body[data-os="win11"] .picker-card {
+  border-radius: 10px;
+  background: var(--card-bg-native-blur);
+  box-shadow: inset 0 1px 0 var(--specular-top);
+}
+
+body[data-os="win10"][data-glass="blur"] .picker-card {
+  border-radius: 0;
+  background: var(--card-bg-native-blur);
+  box-shadow: inset 0 1px 0 var(--specular-top);
+}
+
+@keyframes pickerPopIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.955) translateY(-4px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.picker-card.animate-in {
+  animation: pickerPopIn 155ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* ==========================================================================
+   Top Search & Controls Bar
+   ========================================================================== */
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 11px 12px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+  cursor: default;
+}
+
+.search-wrap {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: center;
+}
+
+.search-icon {
+  position: absolute;
+  left: 10px;
+  width: 14px;
+  height: 14px;
+  color: var(--text-secondary);
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.search-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+#search-input {
+  width: 100%;
+  height: 31px;
+  padding: 0 28px 0 31px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-elev);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 400;
+  outline: none;
+  transition: border-color 140ms ease, box-shadow 140ms ease, background 140ms ease;
+}
+
+#search-input::placeholder {
+  color: var(--text-secondary);
+}
+
+#search-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.clear-btn {
+  position: absolute;
+  right: 7px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: none;
+  background: var(--text-tertiary);
+  color: var(--card-bg);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  transition: background 120ms ease, transform 100ms ease;
+}
+
+.clear-btn.visible {
+  display: flex;
+}
+
+.clear-btn:hover {
+  background: var(--text-secondary);
+}
+
+.clear-btn:active {
+  transform: scale(0.9);
+}
+
+.clear-btn svg {
+  width: 10px;
+  height: 10px;
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.icon-btn {
+  width: 29px;
+  height: 29px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: var(--surface-elev);
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, transform 100ms ease, border-color 120ms ease;
+}
+
+.icon-btn svg {
+  width: 15px;
+  height: 15px;
+  pointer-events: none;
+}
+
+.icon-btn:hover {
+  background: var(--hover-bg);
+  color: var(--text-primary);
+}
+
+.icon-btn:active {
+  transform: scale(0.92);
+}
+
+.icon-btn.active-mode {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: rgba(10, 132, 255, 0.35);
+}
+
+/* ==========================================================================
+   Optional Font Status Banner
+   ========================================================================== */
+.font-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.font-banner.hidden {
+  display: none;
+}
+
+.font-banner-text {
+  flex: 1;
+  line-height: 1.35;
+}
+
+.font-banner code {
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 10.5px;
+  color: var(--text-primary);
+}
+
+.font-banner-btn {
+  border: none;
+  border-radius: 6px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 8px;
+  cursor: pointer;
+}
+
+.font-banner-btn:hover {
+  filter: brightness(1.1);
+}
+
+.font-banner-close {
+  border: none;
+  background: none;
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+/* ==========================================================================
+   Scrollable Emoji Grid (High-Performance, HD Retina PNG Tiles)
+   ========================================================================== */
+.scroll-area {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 2px 10px 10px;
+  position: relative;
+  outline: none;
+  scroll-behavior: auto;
+}
+
+.scroll-area::-webkit-scrollbar {
+  width: 6px;
+}
+
+.scroll-area::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.scroll-area::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 999px;
+}
+
+.scroll-area::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+}
+
+.cat-section {
+  width: 100%;
+  position: relative;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 360px;
+}
+
+.cat-section.cat-recent {
+  content-visibility: visible;
+}
+
+.cat-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 9px 5px 5px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  background: var(--header-sticky);
+  pointer-events: none;
+}
+
+.emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 2px;
+  padding: 5px 0 3px;
+  width: 100%;
+  position: relative;
+  z-index: 2;
+}
+
+.emoji-btn {
+  position: relative;
+  width: 100%;
+  height: 44px;
+  padding: 0;
+  border: 1.5px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.emoji-btn:hover {
+  background: var(--hover-bg);
+  transform: scale(1.13);
+  z-index: 20;
+}
+
+.emoji-btn:active {
+  transform: scale(0.94);
+}
+
+.emoji-btn.kb-focus {
+  background: var(--accent-soft);
+  border-color: var(--focus-ring);
+  transform: scale(1.1);
+  z-index: 15;
+}
+
+.emoji-img {
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
+  pointer-events: none;
+  display: block;
+}
+
+.emoji-glyph {
+  font-family: var(--fallback-emoji-font);
+  font-size: 27px;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.emoji-btn.has-var::after {
+  content: "";
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 0;
+  height: 0;
+  border-left: 4.5px solid transparent;
+  border-bottom: 4.5px solid var(--text-tertiary);
+  pointer-events: none;
+}
+
+.recent-empty {
+  padding: 8px 6px 12px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.empty-state {
+  text-align: center;
+  padding: 52px 24px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.empty-state strong {
+  display: block;
+  color: var(--text-primary);
+  font-size: 14px;
+  margin-bottom: 4px;
+}
+
+/* ==========================================================================
+   Enlarged macOS Preview Footer
+   ========================================================================== */
+.preview-bar {
+  height: 44px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-top: 1px solid var(--border-subtle);
+  background: rgba(0, 0, 0, 0.04);
+  flex-shrink: 0;
+}
+
+.preview-thumb {
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.preview-thumb .emoji-img {
+  width: 28px;
+  height: 28px;
+}
+
+.preview-thumb .emoji-glyph {
+  font-size: 24px;
+}
+
+.preview-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.preview-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-transform: capitalize;
+  line-height: 1.25;
+}
+
+.preview-sub {
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.25;
+}
+
+/* ==========================================================================
+   Bottom macOS SF-Style 9-Category Dock
+   ========================================================================== */
+.tabbar {
+  display: grid;
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  gap: 2px;
+  padding: 6px 9px 7px;
+  background: var(--dock-bg);
+  border-top: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.tab-btn {
+  height: 32px;
+  width: 100%;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.tab-btn svg {
+  width: 17px;
+  height: 17px;
+  pointer-events: none;
+}
+
+.tab-btn:hover {
+  color: var(--text-primary);
+  background: var(--hover-bg);
+}
+
+.tab-btn:active {
+  transform: scale(0.92);
+}
+
+.tab-btn.active {
+  color: var(--text-primary);
+  background: var(--active-bg);
+}
+
+/* ==========================================================================
+   Floating macOS Skin-Tone Popover Pill
+   ========================================================================== */
+@keyframes popoverIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.88) translateY(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.skin-popover {
+  position: fixed;
+  display: none;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 6px;
+  border-radius: 13px;
+  background: var(--popover-bg);
+  border: 1px solid var(--border-outer);
+  box-shadow: var(--popover-shadow), inset 0 1px 0 var(--specular-top);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  z-index: 999;
+}
+
+.skin-popover.open {
+  display: flex;
+  animation: popoverIn 130ms cubic-bezier(0.22, 1.3, 0.36, 1) both;
+}
+
+.skin-popover .emoji-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+}
+
+.skin-popover .emoji-img {
+  width: 28px;
+  height: 28px;
+}
+
+/* ==========================================================================
+   Subtle Micro Toast
+   ========================================================================== */
+.toast {
+  position: absolute;
+  left: 50%;
+  bottom: 54px;
+  transform: translateX(-50%) translateY(8px);
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--surface-elev-strong);
+  border: 1px solid var(--border-outer);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 500;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease, transform 150ms ease;
+  z-index: 50;
+  white-space: nowrap;
+}
+
+.toast.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+.preview-bar.hidden,
+.scroll-area.hidden,
+.tabbar.hidden {
+  display: none;
+}
+
+/* ==========================================================================
+   macOS-Style Settings Panel
+   ========================================================================== */
+.settings-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.settings-panel.hidden {
+  display: none;
+}
+
+.settings-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.settings-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.settings-done-btn {
+  border: none;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 12px;
+  cursor: pointer;
+  transition: filter 120ms ease, transform 100ms ease;
+}
+
+.settings-done-btn:hover {
+  filter: brightness(1.1);
+}
+
+.settings-done-btn:active {
+  transform: scale(0.95);
+}
+
+.settings-body {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 10px 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.settings-body::-webkit-scrollbar {
+  width: 6px;
+}
+
+.settings-body::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 999px;
+}
+
+.settings-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.settings-group-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.045em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  padding: 0 4px;
+}
+
+.settings-card {
+  background: var(--surface-elev);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.skin-swatch-row {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+  padding: 8px 8px 4px;
+}
+
+.skin-swatch-btn {
+  height: 42px;
+  border-radius: 9px;
+  border: 1.5px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 120ms ease, border-color 120ms ease, transform 110ms ease;
+}
+
+.skin-swatch-btn:hover {
+  background: var(--hover-bg);
+  transform: scale(1.08);
+}
+
+.skin-swatch-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.skin-swatch-btn .emoji-img {
+  width: 28px;
+  height: 28px;
+}
+
+.skin-swatch-btn .emoji-glyph {
+  font-size: 24px;
+}
+
+.settings-hint {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text-secondary);
+  padding: 2px 10px 9px;
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.settings-row:last-child {
+  border-bottom: none;
+}
+
+.settings-row.hidden {
+  display: none;
+}
+
+.settings-row-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.settings-row-title {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.settings-row-sub {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+/* macOS Segmented Control */
+.seg-control {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.16);
+  border: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+body.light .seg-control {
+  background: rgba(0, 0, 0, 0.06);
+}
+
+.seg-btn {
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 4px 10px;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.seg-btn.active {
+  background: var(--active-bg);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+/* iOS / macOS Toggle Switch */
+.switch {
+  position: relative;
+  display: inline-block;
+  width: 36px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+.switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.slider {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: var(--active-bg);
+  cursor: pointer;
+  transition: background 160ms ease;
+}
+
+.slider::before {
+  content: "";
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  left: 2px;
+  top: 2px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  transition: transform 160ms cubic-bezier(0.22, 1.2, 0.36, 1);
+}
+
+.switch input:checked + .slider {
+  background: var(--accent);
+}
+
+.switch input:checked + .slider::before {
+  transform: translateX(16px);
+}
+
+.settings-danger-btn {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: #ff453a;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 10px 12px;
+  cursor: pointer;
+  text-align: center;
+  transition: background 120ms ease;
+}
+
+.settings-danger-btn:hover {
+  background: rgba(255, 69, 58, 0.12);
+}
+
+/* ==========================================================================
+   macOS Emoji Pack Installer & Updater Card
+   ========================================================================== */
+.font-pack-card {
+  display: flex;
+  flex-direction: column;
+}
+
+.font-pack-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+}
+
+.font-pack-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.font-pack-actions .hidden,
+.pack-progress-wrap.hidden,
+.pack-restart-banner.hidden {
+  display: none;
+}
+
+.pack-primary-btn,
+.pack-update-btn,
+.pack-restart-btn {
+  border: none;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 6px 11px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: filter 120ms ease, transform 100ms ease;
+}
+
+.pack-primary-btn:hover,
+.pack-update-btn:hover,
+.pack-restart-btn:hover {
+  filter: brightness(1.12);
+}
+
+.pack-primary-btn:active,
+.pack-update-btn:active,
+.pack-restart-btn:active {
+  transform: scale(0.96);
+}
+
+.pack-update-btn {
+  background: #0a84ff;
+}
+
+.pack-installed-pill {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid var(--border-subtle);
+  cursor: default;
+  transition: background 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+body.light .pack-installed-pill {
+  background: rgba(0, 0, 0, 0.08);
+}
+
+.pack-installed-pill:hover {
+  background: rgba(48, 209, 88, 0.20);
+  color: #30d158;
+  border-color: rgba(48, 209, 88, 0.45);
+}
+
+.pack-trash-btn {
+  position: relative;
+  overflow: hidden;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 69, 58, 0.30);
+  background: rgba(255, 69, 58, 0.14);
+  color: #ff453a;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease, box-shadow 140ms ease, transform 100ms ease;
+}
+
+.pack-trash-btn svg {
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+  position: relative;
+  z-index: 1;
+}
+
+.pack-trash-btn::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.28) 0%, rgba(255, 255, 255, 0) 55%);
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.pack-trash-btn:hover {
+  background: #ff3b30;
+  color: #fff;
+  border-color: #ff6961;
+  box-shadow: 0 0 12px rgba(255, 59, 48, 0.55);
+}
+
+.pack-trash-btn:hover::before {
+  opacity: 1;
+}
+
+.pack-trash-btn:active {
+  transform: scale(0.92);
+}
+
+.pack-trash-btn.confirming {
+  width: auto;
+  padding: 0 9px;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  background: #ff3b30;
+  color: #fff;
+  border-color: #ff6961;
+  box-shadow: 0 0 12px rgba(255, 59, 48, 0.55);
+}
+
+/* Live Progress Bar */
+.pack-progress-wrap {
+  padding: 0 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pack-progress-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(128, 128, 128, 0.22);
+  overflow: hidden;
+}
+
+.pack-progress-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #0a84ff, #30d158);
+  transition: width 120ms ease;
+}
+
+.pack-progress-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+/* Restart Windows Prompt */
+.pack-restart-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--accent-soft);
+}
+
+.pack-restart-btns {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.pack-later-btn {
+  border: 1px solid var(--border-outer);
+  border-radius: 8px;
+  background: var(--surface-elev);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 5px 9px;
+  cursor: pointer;
+}
+
+.pack-later-btn:hover {
+  color: var(--text-primary);
+  background: var(--hover-bg);
+}
+
+/* App Icon Style Switcher */
+.icon-choice-group {
+  display: inline-flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.icon-choice-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px 4px 5px;
+  border-radius: 9px;
+  border: 1.5px solid var(--border-subtle);
+  background: rgba(0, 0, 0, 0.16);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+
+body.light .icon-choice-btn {
+  background: rgba(0, 0, 0, 0.05);
+}
+
+.icon-choice-btn:hover {
+  background: var(--hover-bg);
+  color: var(--text-primary);
+}
+
+.icon-choice-btn.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.icon-choice-btn img {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  display: block;
+}

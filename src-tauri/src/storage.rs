@@ -1,0 +1,205 @@
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmojiItem {
+    pub e: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    pub n: String,
+    #[serde(default)]
+    pub s: String,
+    #[serde(default)]
+    pub k: String,
+    #[serde(default)]
+    pub v: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmojiCategory {
+    pub id: String,
+    pub name: String,
+    pub emojis: Vec<EmojiItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppConfig {
+    #[serde(default = "default_theme")]
+    pub theme: String,
+    #[serde(default = "default_app_icon")]
+    pub app_icon: String,
+    #[serde(default)]
+    pub win10_blur: bool,
+    #[serde(default = "default_true")]
+    pub restore_clipboard: bool,
+    #[serde(default = "default_true")]
+    pub always_on_top: bool,
+    #[serde(default)]
+    pub show_preview_bar: bool,
+    #[serde(default)]
+    pub startup_initialized: bool,
+    #[serde(default)]
+    pub default_skin_tone: u8,
+    #[serde(default)]
+    pub installed_font_tag: Option<String>,
+    #[serde(default)]
+    pub installed_font_sha256: Option<String>,
+    #[serde(default)]
+    pub installed_font_size: Option<u64>,
+    #[serde(default)]
+    pub pending_restart: bool,
+    #[serde(default = "default_position_mode")]
+    pub position_mode: String, // "smart" | "bottom-right" | "cursor"
+    #[serde(default)]
+    pub last_x: Option<i32>,
+    #[serde(default)]
+    pub last_y: Option<i32>,
+}
+
+fn default_theme() -> String {
+    "dark".to_string()
+}
+
+fn default_app_icon() -> String {
+    "pearl".to_string()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_position_mode() -> String {
+    "bottom-right".to_string()
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            theme: default_theme(),
+            app_icon: default_app_icon(),
+            win10_blur: false,
+            restore_clipboard: true,
+            always_on_top: true,
+            show_preview_bar: false,
+            startup_initialized: false,
+            default_skin_tone: 0,
+            installed_font_tag: None,
+            installed_font_sha256: None,
+            installed_font_size: None,
+            pending_restart: false,
+            position_mode: default_position_mode(),
+            last_x: None,
+            last_y: None,
+        }
+    }
+}
+
+/// Permanent dedicated user data directory (%APPDATA%\MacMoji), cleanly separated from NSIS install binaries
+pub fn data_dir() -> PathBuf {
+    let base = std::env::var("APPDATA")
+        .or_else(|_| std::env::var("LOCALAPPDATA"))
+        .or_else(|_| std::env::var("HOME"))
+        .unwrap_or_else(|_| ".".to_string());
+    PathBuf::from(base).join("MacMoji")
+}
+
+/// Migrate user data once from earlier %LOCALAPPDATA% locations into permanent %APPDATA%\MacMoji
+pub fn migrate_legacy_data_if_needed() {
+    let dst = data_dir();
+    if dst.join("config.json").is_file() || dst.join("recent.json").is_file() {
+        return;
+    }
+    let Ok(local) = std::env::var("LOCALAPPDATA") else {
+        return;
+    };
+
+    for old_name in ["MacMoji", "AppleEmojiPicker"] {
+        let legacy = PathBuf::from(&local).join(old_name);
+        if !legacy.is_dir() {
+            continue;
+        }
+        let has_data = legacy.join("config.json").is_file()
+            || legacy.join("recent.json").is_file()
+            || legacy.join("skin_prefs.json").is_file();
+        if !has_data {
+            continue;
+        }
+        let _ = fs::create_dir_all(&dst);
+        for fname in [
+            "config.json",
+            "recent.json",
+            "skin_prefs.json",
+            "emoji_textures_64_v2.pak",
+        ] {
+            let src_f = legacy.join(fname);
+            if src_f.is_file() && !dst.join(fname).exists() {
+                let _ = fs::copy(&src_f, dst.join(fname));
+            }
+        }
+        break;
+    }
+}
+
+fn read_json_or<T: for<'de> Deserialize<'de>>(filename: &str, default: T) -> T {
+    let path = data_dir().join(filename);
+    match fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str(&text).unwrap_or(default),
+        Err(_) => default,
+    }
+}
+
+fn write_json<T: Serialize>(filename: &str, value: &T) {
+    let dir = data_dir();
+    let _ = fs::create_dir_all(&dir);
+    let path = dir.join(filename);
+    let tmp = dir.join(format!("{}.tmp", filename));
+    if let Ok(json) = serde_json::to_string_pretty(value) {
+        if fs::write(&tmp, &json).is_ok() {
+            if fs::rename(&tmp, &path).is_err() {
+                let _ = fs::write(&path, json);
+                let _ = fs::remove_file(&tmp);
+            }
+        }
+    }
+}
+
+pub fn load_recent() -> Vec<EmojiItem> {
+    let raw: Vec<EmojiItem> = read_json_or("recent.json", Vec::new());
+    let mut seen_bases: HashSet<String> = HashSet::new();
+    let mut deduped = Vec::with_capacity(raw.len());
+    for item in raw {
+        let base_key = item
+            .base
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&item.e)
+            .replace('\u{FE0F}', "");
+        if seen_bases.insert(base_key) {
+            deduped.push(item);
+        }
+    }
+    deduped
+}
+
+pub fn save_recent(recent: &[EmojiItem]) {
+    write_json("recent.json", &recent);
+}
+
+pub fn load_skin_prefs() -> HashMap<String, String> {
+    read_json_or("skin_prefs.json", HashMap::new())
+}
+
+pub fn save_skin_prefs(prefs: &HashMap<String, String>) {
+    write_json("skin_prefs.json", prefs);
+}
+
+pub fn load_config() -> AppConfig {
+    read_json_or("config.json", AppConfig::default())
+}
+
+pub fn save_config(cfg: &AppConfig) {
+    write_json("config.json", cfg);
+}

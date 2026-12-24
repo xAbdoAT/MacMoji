@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MacMoji</title>
+  </head>
+  <body data-os="win10" data-glass="card">
+    <div id="root" class="window-shell">
+      <div class="picker-card" id="picker-card">
+        <!-- Top Search & Controls Bar -->
+        <header class="topbar" id="topbar">
+          <div class="search-wrap">
+            <span class="search-icon" id="search-icon-slot" aria-hidden="true"></span>
+            <input
+              id="search-input"
+              type="text"
+              placeholder="Search Emoji"
+              autocomplete="off"
+              spellcheck="false"
+              aria-label="Search Emoji"
+            />
+            <button id="clear-btn" class="clear-btn" type="button" title="Clear search" aria-label="Clear search">
+              <span id="clear-icon-slot"></span>
+            </button>
+          </div>
+
+          <div class="topbar-actions">
+            <button id="back-btn" class="icon-btn" type="button" title="Backspace in active app (⌫)"></button>
+            <button id="settings-btn" class="icon-btn" type="button" title="Settings"></button>
+            <button id="close-btn" class="icon-btn" type="button" title="Close (Esc)"></button>
+          </div>
+        </header>
+
+        <!-- Scrollable Emoji Viewport -->
+        <main id="scroll-area" class="scroll-area" tabindex="-1"></main>
+
+        <!-- macOS-style Settings View -->
+        <section id="settings-panel" class="settings-panel hidden" aria-label="Settings">
+          <div class="settings-header">
+            <span class="settings-title">MacMoji Settings</span>
+            <button id="settings-done-btn" class="settings-done-btn" type="button">Done</button>
+          </div>
+
+          <div class="settings-body">
+            <!-- macOS Emoji Pack Manager -->
+            <div class="settings-group">
+              <div class="settings-group-label">macOS Emoji Pack</div>
+              <div class="settings-card font-pack-card">
+                <div class="font-pack-top">
+                  <div class="settings-row-text">
+                    <span class="settings-row-title" id="pack-title">Apple Color Emoji</span>
+                    <span class="settings-row-sub" id="pack-sub">Checking status...</span>
+                  </div>
+                  <div class="font-pack-actions" id="pack-actions">
+                    <button id="pack-install-btn" class="pack-primary-btn hidden" type="button">Download &amp; Install</button>
+                    <button id="pack-update-btn" class="pack-update-btn hidden" type="button">Update</button>
+                    <span id="pack-installed-pill" class="pack-installed-pill hidden">Installed</span>
+                    <button id="pack-trash-btn" class="pack-trash-btn hidden" type="button" title="Remove macOS Emoji Pack &amp; revert to Windows default"></button>
+                  </div>
+                </div>
+
+                <!-- Live Download / Install Progress -->
+                <div id="pack-progress-wrap" class="pack-progress-wrap hidden">
+                  <div class="pack-progress-track">
+                    <div id="pack-progress-fill" class="pack-progress-fill"></div>
+                  </div>
+                  <div class="pack-progress-meta">
+                    <span id="pack-progress-msg">Starting...</span>
+                    <span id="pack-progress-pct">0%</span>
+                  </div>
+                </div>
+
+                <!-- First-Time Restart Windows Prompt -->
+                <div id="pack-restart-banner" class="pack-restart-banner hidden">
+                  <div class="settings-row-text">
+                    <span class="settings-row-title">Restart Windows</span>
+                    <span class="settings-row-sub">Reboot to apply the system emoji font across all apps</span>
+                  </div>
+                  <div class="pack-restart-btns">
+                    <button id="pack-restart-now-btn" class="pack-restart-btn" type="button">Restart</button>
+                    <button id="pack-restart-later-btn" class="pack-later-btn" type="button">Later</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Default Skin Tone -->
+            <div class="settings-group">
+              <div class="settings-group-label">Default Skin Tone</div>
+              <div class="settings-card">
+                <div class="skin-swatch-row" id="skin-swatch-row"></div>
+                <div class="settings-hint">
+                  Applies to all emojis and resets individual tones. Right-click any emoji anytime to customize just that one.
+                </div>
+              </div>
+            </div>
+
+            <!-- Appearance & Window -->
+            <div class="settings-group">
+              <div class="settings-group-label">Appearance</div>
+              <div class="settings-card">
+                <div class="settings-row">
+                  <div class="settings-row-text">
+                    <span class="settings-row-title">Theme</span>
+                  </div>
+                  <div class="seg-control" id="theme-seg">
+                    <button type="button" class="seg-btn" data-theme="dark">Dark</button>
+                    <button type="button" class="seg-btn" data-theme="light">Light</button>
+                  </div>
+                </div>
+
+                <div class="settings-row">
+                  <div class="settings-row-text">
+                    <span class="settings-row-title">App Icon</span>
+                    <span class="settings-row-sub">Tray &amp; window icon style</span>
+                  </div>
+                  <div class="icon-choice-group" id="icon-seg">
+                    <button type="button" class="icon-choice-btn" data-icon="pearl" title="Bright Satin Pearl (Default)">
+                      <img id="icon-preview-pearl" alt="" />
+                      <span>Pearl</span>
+                    </button>
+                    <button type="button" class="icon-choice-btn" data-icon="smoked" title="Smoked Liquid-Glass">
+                      <img id="icon-preview-smoked" alt="" />
+                      <span>Smoked</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="settings-row" id="win10-glass-row">
+                  <div class="settings-row-text">
+                    <span class="settings-row-title">Window Style</span>
+                    <span class="settings-row-sub">Windows 10 glass effect</span>
+                  </div>
+                  <div class="seg-control" id="glass-seg">
+                    <button type="button" class="seg-btn" data-glass="card">Glass Card</button>
+                    <button type="button" class="seg-btn" data-glass="blur">Live Blur</button>
+                  </div>
+                </div>
+
+                <div class="settings-row">
+                  <div class="settings-row-text">
+                    <span class="settings-row-title">Show Emoji Name Bar</span>
+                    <span class="settings-row-sub">Display emoji name &amp; shortcode</span>
+                  </div>
+                  <label class="switch">
+                    <input type="checkbox" id="toggle-preview-bar" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <!-- Behavior -->
+            <div class="settings-group">
+              <div class="settings-group-label">Behavior</div>
+              <div class="settings-card">
+                <div class="settings-row">
+                  <div class="settings-row-text">
+                    <span class="settings-row-title">Window Position</span>
+                    <span class="settings-row-sub">Where MacMoji opens on Alt+E</span>
+                  </div>
+                  <div class="seg-control" id="pos-seg">
+                    <button type="button" class="seg-btn" data-pos="smart">Remember</button>
+                    <button type="button" class="seg-btn" data-pos="bottom-right">Corner</button>
+                    <button type="button" class="seg-btn" data-pos="cursor">Cursor</button>
+                  </div>
+                </div>
+
+                <div class="settings-row">
+                  <div class="settings-row-text">
+                    <span class="settings-row-title">Always on Top</span>
+                    <span class="settings-row-sub">Keep picker pinned above all apps</span>
+                  </div>
+                  <label class="switch">
+                    <input type="checkbox" id="toggle-always-on-top" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+
+                <div class="settings-row">
+                  <div class="settings-row-text">
+                    <span class="settings-row-title">Restore Clipboard</span>
+                    <span class="settings-row-sub">Keep previous copied text after paste</span>
+                  </div>
+                  <label class="switch">
+                    <input type="checkbox" id="toggle-restore-clip" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+
+                <div class="settings-row">
+                  <div class="settings-row-text">
+                    <span class="settings-row-title">Start with Windows</span>
+                    <span class="settings-row-sub">Ready on Alt+E when you sign in</span>
+                  </div>
+                  <label class="switch">
+                    <input type="checkbox" id="toggle-startup" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <!-- Data -->
+            <div class="settings-group">
+              <div class="settings-card">
+                <button id="clear-recent-btn" class="settings-danger-btn" type="button">
+                  Clear Frequently Used Emojis
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- macOS Enlarged Preview Footer -->
+        <footer class="preview-bar hidden" id="preview-bar">
+          <div class="preview-thumb" id="preview-thumb"></div>
+          <div class="preview-meta">
+            <div class="preview-name" id="preview-name">Click or Enter to paste</div>
+            <div class="preview-sub" id="preview-sub">Right-click for skin tone · Esc to close</div>
+          </div>
+        </footer>
+
+        <!-- macOS SF-Style 9-Category Dock -->
+        <nav class="tabbar" id="tabbar" aria-label="Emoji Categories"></nav>
+
+        <!-- Micro Toast Notification -->
+        <div id="toast" class="toast" aria-live="polite"></div>
+      </div>
+    </div>
+
+    <!-- Floating Skin-Tone Popover -->
+    <div id="skin-popover" class="skin-popover" role="menu" aria-label="Skin Tone Variants"></div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

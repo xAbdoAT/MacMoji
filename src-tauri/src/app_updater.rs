@@ -1,0 +1,439 @@
+use crate::storage::save_config;
+use crate::AppState;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::path::PathBuf;
+use std::process::Command;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter, Manager};
+
+pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+const RELEASES_API_URL: &str =
+    "https://api.github.com/repos/xAbdoAT/MacMoji/releases/latest";
+const AUTO_CHECK_INTERVAL_SECS: u64 = 6 * 3600;
+
+#[derive(Deserialize)]
+struct GhAsset {
+    name: String,
+    size: u64,
+    #[serde(default)]
+    digest: Option<String>,
+    browser_download_url: String,
+}
+
+#[derive(Deserialize)]
+struct GhRelease {
+    tag_name: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    body: String,
+    #[serde(default)]
+    prerelease: bool,
+    assets: Vec<GhAsset>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppUpdateStatus {
+    pub current_version: String,
+    pub update_available: bool,
+    pub latest_version: Option<String>,
+    pub latest_tag: Option<String>,
+    pub release_notes: Option<String>,
+    pub asset_name: Option<String>,
+    pub download_url: Option<String>,
+    pub asset_sha256: Option<String>,
+    pub asset_size_mb: Option<f64>,
+    pub checked: bool,
+    pub error: Option<String>,
+    pub busy: bool,
+}
+
+impl Default for AppUpdateStatus {
+    fn default() -> Self {
+        Self {
+            current_version: CURRENT_VERSION.to_string(),
+            update_available: false,
+            latest_version: None,
+            latest_tag: None,
+            release_notes: None,
+            asset_name: None,
+            download_url: None,
+            asset_sha256: None,
+            asset_size_mb: None,
+            checked: false,
+            error: None,
+            busy: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppUpdateProgress {
+    pub stage: String, // "downloading" | "verifying" | "installing" | "error"
+    pub percent: f64,
+    pub downloaded_mb: f64,
+    pub total_mb: f64,
+    pub message: String,
+}
+
+fn emit_progress(
+    app: &AppHandle,
+    stage: &str,
+    percent: f64,
+    downloaded_mb: f64,
+    total_mb: f64,
+    message: impl Into<String>,
+) {
+    let _ = app.emit(
+        "app-update-progress",
+        AppUpdateProgress {
+            stage: stage.to_string(),
+            percent,
+            downloaded_mb,
+            total_mb,
+            message: message.into(),
+        },
+    );
+}
+
+fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn parse_semver(raw: &str) -> Option<(u64, u64, u64)> {
+    let clean = raw.trim().trim_start_matches(['v', 'V']);
+    let core = clean.split(['-', '+']).next()?;
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    let patch = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    Some((major, minor, patch))
+}
+
+fn is_newer_version(latest_tag: &str, current_version: &str) -> bool {
+    match (parse_semver(latest_tag), parse_semver(current_version)) {
+        (Some(lat), Some(cur)) => lat > cur,
+        _ => false,
+    }
+}
+
+fn pick_installer_asset(assets: &[GhAsset]) -> Option<&GhAsset> {
+    assets
+        .iter()
+        .find(|a| {
+            let n = a.name.to_ascii_lowercase();
+            n.ends_with("-setup.exe") && n.contains("x64")
+        })
+        .or_else(|| {
+            assets
+                .iter()
+                .find(|a| a.name.to_ascii_lowercase().ends_with("-setup.exe"))
+        })
+}
+
+fn fetch_latest_app_release() -> Result<AppUpdateStatus, (bool, String)> {
+    let client = reqwest::blocking::Client::builder()
+        .user_agent(format!("MacMoji/{} (https://github.com/xAbdoAT/MacMoji)", CURRENT_VERSION))
+        .timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|e| (false, format!("Network error: {}", e)))?;
+
+    let resp = client
+        .get(RELEASES_API_URL)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .map_err(|e| (false, format!("Connection failed: {}", e)))?;
+
+    if resp.status().as_u16() == 404 {
+        return Err((true, "No releases published yet".to_string()));
+    }
+    if !resp.status().is_success() {
+        return Err((false, format!("GitHub API returned status {}", resp.status())));
+    }
+
+    let rel: GhRelease = resp
+        .json()
+        .map_err(|e| (false, format!("Invalid release metadata: {}", e)))?;
+
+    if rel.prerelease {
+        return Ok(AppUpdateStatus {
+            checked: true,
+            ..Default::default()
+        });
+    }
+
+    let newer = is_newer_version(&rel.tag_name, CURRENT_VERSION);
+    let asset = pick_installer_asset(&rel.assets);
+    let latest_ver = rel.tag_name.trim_start_matches(['v', 'V']).to_string();
+    let notes = rel.body.trim().to_string();
+
+    Ok(AppUpdateStatus {
+        current_version: CURRENT_VERSION.to_string(),
+        update_available: newer && asset.is_some(),
+        latest_version: Some(latest_ver),
+        latest_tag: Some(rel.tag_name),
+        release_notes: if notes.is_empty() { None } else { Some(notes) },
+        asset_name: asset.map(|a| a.name.clone()),
+        download_url: asset.map(|a| a.browser_download_url.clone()),
+        asset_sha256: asset.and_then(|a| {
+            a.digest
+                .as_deref()
+                .and_then(|d| d.strip_prefix("sha256:"))
+                .map(|s| s.to_lowercase())
+        }),
+        asset_size_mb: asset.map(|a| ((a.size as f64 / (1024.0 * 1024.0)) * 10.0).round() / 10.0),
+        checked: true,
+        error: None,
+        busy: false,
+    })
+}
+
+pub fn get_cached_status(app: &AppHandle) -> AppUpdateStatus {
+    let st = app.state::<AppState>();
+    let mut s = st.app_update.lock().unwrap().clone();
+    s.busy = st.update_busy.load(std::sync::atomic::Ordering::SeqCst);
+    s
+}
+
+pub fn check_for_updates(app: &AppHandle, force: bool) -> AppUpdateStatus {
+    let st = app.state::<AppState>();
+    let busy = st.update_busy.load(std::sync::atomic::Ordering::SeqCst);
+    if busy {
+        return get_cached_status(app);
+    }
+
+    if !force {
+        let (auto_enabled, last_check, already_checked) = {
+            let cfg = st.config.lock().unwrap();
+            let cached = st.app_update.lock().unwrap().checked;
+            (cfg.auto_check_updates, cfg.last_update_check, cached)
+        };
+        if !auto_enabled {
+            return get_cached_status(app);
+        }
+        let elapsed = now_unix_secs().saturating_sub(last_check);
+        if already_checked && elapsed < AUTO_CHECK_INTERVAL_SECS {
+            return get_cached_status(app);
+        }
+    }
+
+    let next_status = match fetch_latest_app_release() {
+        Ok(s) => {
+            let mut cfg = st.config.lock().unwrap();
+            cfg.last_update_check = now_unix_secs();
+            save_config(&cfg);
+            s
+        }
+        Err((not_found, msg)) => AppUpdateStatus {
+            checked: true,
+            error: if force || !not_found { Some(msg) } else { None },
+            ..Default::default()
+        },
+    };
+
+    {
+        let mut guard = st.app_update.lock().unwrap();
+        *guard = next_status.clone();
+    }
+
+    if next_status.update_available {
+        let notify = st.config.lock().unwrap().notify_on_update;
+        if notify {
+            let _ = app.emit("app-update-available", next_status.clone());
+        }
+    }
+
+    next_status
+}
+
+pub fn download_and_install(app: AppHandle) {
+    let st = app.state::<AppState>();
+    if st
+        .update_busy
+        .swap(true, std::sync::atomic::Ordering::SeqCst)
+    {
+        return;
+    }
+
+    struct BusyReset<'a>(&'a AppHandle);
+    impl<'a> Drop for BusyReset<'a> {
+        fn drop(&mut self) {
+            self.0
+                .state::<AppState>()
+                .update_busy
+                .store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    let _reset = BusyReset(&app);
+
+    let mut status = get_cached_status(&app);
+    if !status.update_available || status.download_url.is_none() {
+        status = check_for_updates(&app, true);
+    }
+
+    let (Some(url), Some(asset_name)) = (status.download_url.clone(), status.asset_name.clone()) else {
+        emit_progress(&app, "error", 0.0, 0.0, 0.0, "No installer asset found for this release");
+        return;
+    };
+
+    let client = match reqwest::blocking::Client::builder()
+        .user_agent(format!("MacMoji/{}", CURRENT_VERSION))
+        .timeout(Duration::from_secs(300))
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            emit_progress(&app, "error", 0.0, 0.0, 0.0, format!("Client error: {}", e));
+            return;
+        }
+    };
+
+    let mut resp = match client.get(&url).send() {
+        Ok(r) if r.status().is_success() => r,
+        Ok(r) => {
+            emit_progress(&app, "error", 0.0, 0.0, 0.0, format!("Download HTTP {}", r.status()));
+            return;
+        }
+        Err(e) => {
+            emit_progress(&app, "error", 0.0, 0.0, 0.0, format!("Download error: {}", e));
+            return;
+        }
+    };
+
+    let total_bytes = resp.content_length().unwrap_or(2_500_000).max(1);
+    let total_mb = total_bytes as f64 / (1024.0 * 1024.0);
+
+    let update_dir = std::env::temp_dir().join("MacMojiUpdate");
+    let _ = fs::create_dir_all(&update_dir);
+    let part_path = update_dir.join(format!("{}.part", asset_name));
+    let final_path = update_dir.join(&asset_name);
+
+    let mut out = match File::create(&part_path) {
+        Ok(f) => f,
+        Err(e) => {
+            emit_progress(&app, "error", 0.0, 0.0, total_mb, format!("Write error: {}", e));
+            return;
+        }
+    };
+
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut downloaded: u64 = 0;
+    let mut last_emit = Instant::now();
+
+    emit_progress(&app, "downloading", 0.0, 0.0, total_mb, "Downloading update...");
+
+    loop {
+        match resp.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                if let Err(e) = out.write_all(&buf[..n]) {
+                    let _ = fs::remove_file(&part_path);
+                    emit_progress(&app, "error", 0.0, 0.0, total_mb, format!("Write failed: {}", e));
+                    return;
+                }
+                hasher.update(&buf[..n]);
+                downloaded += n as u64;
+                if last_emit.elapsed() >= Duration::from_millis(90) {
+                    let pct = ((downloaded as f64 / total_bytes as f64) * 100.0).min(99.0);
+                    let dl_mb = downloaded as f64 / (1024.0 * 1024.0);
+                    emit_progress(
+                        &app,
+                        "downloading",
+                        pct,
+                        dl_mb,
+                        total_mb,
+                        format!("Downloading {:.1} / {:.1} MB", dl_mb, total_mb),
+                    );
+                    last_emit = Instant::now();
+                }
+            }
+            Err(e) => {
+                let _ = fs::remove_file(&part_path);
+                emit_progress(&app, "error", 0.0, 0.0, total_mb, format!("Stream error: {}", e));
+                return;
+            }
+        }
+    }
+    let _ = out.flush();
+    drop(out);
+
+    let computed_sha: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{:02x}", b))
+        .collect();
+
+    if let Some(expected_sha) = &status.asset_sha256 {
+        emit_progress(&app, "verifying", 95.0, total_mb, total_mb, "Verifying SHA-256...");
+        if !computed_sha.eq_ignore_ascii_case(expected_sha) {
+            let _ = fs::remove_file(&part_path);
+            emit_progress(
+                &app,
+                "error",
+                0.0,
+                0.0,
+                total_mb,
+                "Checksum mismatch — download aborted",
+            );
+            return;
+        }
+    }
+
+    let _ = fs::remove_file(&final_path);
+    if let Err(e) = fs::rename(&part_path, &final_path) {
+        emit_progress(&app, "error", 0.0, total_mb, total_mb, format!("Failed to prepare installer: {}", e));
+        return;
+    }
+
+    emit_progress(&app, "installing", 100.0, total_mb, total_mb, "Installing update & restarting...");
+
+    if let Err(e) = launch_silent_updater_and_exit(&app, &final_path) {
+        emit_progress(&app, "error", 0.0, total_mb, total_mb, e);
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn launch_silent_updater_and_exit(app: &AppHandle, setup_exe: &PathBuf) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+    let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let bat_path = setup_exe
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("."))
+        .join("run_update.cmd");
+
+    let script = format!(
+        "@echo off\r\n\
+         timeout /t 2 /nobreak >nul\r\n\
+         \"{}\" /S /UPDATE\r\n\
+         start \"\" \"{}\"\r\n\
+         del \"%~f0\" >nul 2>&1\r\n",
+        setup_exe.to_string_lossy(),
+        current_exe.to_string_lossy()
+    );
+    fs::write(&bat_path, script).map_err(|e| format!("Failed to write updater helper: {}", e))?;
+
+    Command::new("cmd.exe")
+        .args(["/C", &bat_path.to_string_lossy()])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|e| format!("Failed to start installer: {}", e))?;
+
+    app.exit(0);
+    Ok(())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn launch_silent_updater_and_exit(_app: &AppHandle, _setup_exe: &PathBuf) -> Result<(), String> {
+    Err("Updates are Windows-only".to_string())
+}

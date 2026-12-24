@@ -1,0 +1,1130 @@
+import "./styles.css";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { CATEGORY_ICONS, UI_ICONS } from "./icons";
+import smokedIconUrl from "../src-tauri/icons/variants/smoked.png";
+import pearlIconUrl from "../src-tauri/icons/variants/pearl.png";
+
+interface EmojiItem {
+  e: string;
+  base?: string;
+  n: string;
+  s?: string;
+  k: string;
+  v: string[];
+}
+
+interface EmojiCategory {
+  id: string;
+  name: string;
+  emojis: EmojiItem[];
+}
+
+interface InitialData {
+  categories: EmojiCategory[];
+  recent: EmojiItem[];
+  skinPrefs: Record<string, string>;
+  theme: "dark" | "light";
+  appIcon: "smoked" | "pearl";
+  win10Blur: boolean;
+  alwaysOnTop: boolean;
+  showPreviewBar: boolean;
+  restoreClipboard: boolean;
+  defaultSkinTone: number;
+  startupEnabled: boolean;
+  isWin11: boolean;
+  hasHdFont: boolean;
+  fontPath: string | null;
+  positionMode: string;
+}
+
+interface SelectResponse {
+  recent: EmojiItem[];
+  skinPrefs: Record<string, string>;
+}
+
+interface FontPackStatus {
+  installed: boolean;
+  systemApplied: boolean;
+  installedTag: string | null;
+  latestTag: string | null;
+  latestName: string | null;
+  latestSizeMb: number | null;
+  updateAvailable: boolean;
+  pendingRestart: boolean;
+  busy: boolean;
+}
+
+interface FontPackProgress {
+  stage: string;
+  percent: number;
+  downloadedMb: number;
+  totalMb: number;
+  message: string;
+}
+
+const COLS = 8;
+const SKIN_SAMPLE_EMOJI = ["👋", "👋🏻", "👋🏼", "👋🏽", "👋🏾", "👋🏿"];
+
+let catalog: EmojiCategory[] = [];
+let recent: EmojiItem[] = [];
+let skinPrefs: Record<string, string> = {};
+let activeTab = "smileys";
+let isLight = false;
+let appIcon: "smoked" | "pearl" = "pearl";
+let isWin11 = false;
+let win10Blur = false;
+let alwaysOnTop = true;
+let showPreviewBar = false;
+let restoreClipboard = true;
+let defaultSkinTone = 0;
+let startupEnabled = true;
+let hasHdFont = false;
+let positionMode = "bottom-right";
+let settingsOpen = false;
+let ignoreScrollUntil = 0;
+
+let renderedButtons: HTMLButtonElement[] = [];
+let focusedIndex = -1;
+let toastTimer: number | null = null;
+
+const pickerCard = document.getElementById("picker-card") as HTMLDivElement;
+const topbar = document.getElementById("topbar") as HTMLElement;
+const scrollArea = document.getElementById("scroll-area") as HTMLElement;
+const tabbar = document.getElementById("tabbar") as HTMLElement;
+const previewBar = document.getElementById("preview-bar") as HTMLElement;
+const settingsPanel = document.getElementById("settings-panel") as HTMLElement;
+const searchInput = document.getElementById("search-input") as HTMLInputElement;
+const clearBtn = document.getElementById("clear-btn") as HTMLButtonElement;
+const backBtn = document.getElementById("back-btn") as HTMLButtonElement;
+const settingsBtn = document.getElementById("settings-btn") as HTMLButtonElement;
+const settingsDoneBtn = document.getElementById("settings-done-btn") as HTMLButtonElement;
+const closeBtn = document.getElementById("close-btn") as HTMLButtonElement;
+const previewThumb = document.getElementById("preview-thumb") as HTMLDivElement;
+const previewName = document.getElementById("preview-name") as HTMLDivElement;
+const previewSub = document.getElementById("preview-sub") as HTMLDivElement;
+const skinPopover = document.getElementById("skin-popover") as HTMLDivElement;
+const toastEl = document.getElementById("toast") as HTMLDivElement;
+
+const packSub = document.getElementById("pack-sub") as HTMLSpanElement;
+const packInstallBtn = document.getElementById("pack-install-btn") as HTMLButtonElement;
+const packUpdateBtn = document.getElementById("pack-update-btn") as HTMLButtonElement;
+const packInstalledPill = document.getElementById("pack-installed-pill") as HTMLSpanElement;
+const packTrashBtn = document.getElementById("pack-trash-btn") as HTMLButtonElement;
+const packProgressWrap = document.getElementById("pack-progress-wrap") as HTMLDivElement;
+const packProgressFill = document.getElementById("pack-progress-fill") as HTMLDivElement;
+const packProgressMsg = document.getElementById("pack-progress-msg") as HTMLSpanElement;
+const packProgressPct = document.getElementById("pack-progress-pct") as HTMLSpanElement;
+const packRestartBanner = document.getElementById("pack-restart-banner") as HTMLDivElement;
+const packRestartNowBtn = document.getElementById("pack-restart-now-btn") as HTMLButtonElement;
+const packRestartLaterBtn = document.getElementById("pack-restart-later-btn") as HTMLButtonElement;
+
+const skinSwatchRow = document.getElementById("skin-swatch-row") as HTMLDivElement;
+const themeSeg = document.getElementById("theme-seg") as HTMLDivElement;
+const iconSeg = document.getElementById("icon-seg") as HTMLDivElement;
+const glassSeg = document.getElementById("glass-seg") as HTMLDivElement;
+const posSeg = document.getElementById("pos-seg") as HTMLDivElement;
+const win10GlassRow = document.getElementById("win10-glass-row") as HTMLDivElement;
+const togglePreviewBar = document.getElementById("toggle-preview-bar") as HTMLInputElement;
+const toggleAlwaysOnTop = document.getElementById("toggle-always-on-top") as HTMLInputElement;
+const toggleRestoreClip = document.getElementById("toggle-restore-clip") as HTMLInputElement;
+const toggleStartup = document.getElementById("toggle-startup") as HTMLInputElement;
+const clearRecentBtn = document.getElementById("clear-recent-btn") as HTMLButtonElement;
+
+(document.getElementById("search-icon-slot") as HTMLElement).innerHTML = UI_ICONS.search;
+(document.getElementById("clear-icon-slot") as HTMLElement).innerHTML = UI_ICONS.clear;
+backBtn.innerHTML = UI_ICONS.backspace;
+settingsBtn.innerHTML = UI_ICONS.gear;
+closeBtn.innerHTML = UI_ICONS.close;
+packTrashBtn.innerHTML = UI_ICONS.trash;
+(document.getElementById("icon-preview-smoked") as HTMLImageElement).src = smokedIconUrl;
+(document.getElementById("icon-preview-pearl") as HTMLImageElement).src = pearlIconUrl;
+
+// Safe window dragging ONLY on empty topbar background so buttons always click reliably
+topbar.addEventListener("mousedown", (e) => {
+  if (e.button !== 0) return;
+  const target = e.target as HTMLElement | null;
+  if (target && target.closest("button, input, .search-wrap")) return;
+  getCurrentWindow().startDragging().catch(() => {});
+});
+
+function emojiToHexKey(str: string): string {
+  const parts: string[] = [];
+  for (const ch of str) {
+    const cp = ch.codePointAt(0);
+    if (cp !== undefined) {
+      parts.push(cp.toString(16));
+    }
+  }
+  return `${parts.join("-")}.png`;
+}
+
+const urlCache = new Map<string, string>();
+function getEmojiImageUrl(emojiStr: string): string {
+  let cached = urlCache.get(emojiStr);
+  if (!cached) {
+    cached = convertFileSrc(emojiToHexKey(emojiStr), "emoji");
+    urlCache.set(emojiStr, cached);
+  }
+  return cached;
+}
+
+function createEmojiVisual(emojiStr: string, eager = false): HTMLElement {
+  if (hasHdFont) {
+    const img = document.createElement("img");
+    img.className = "emoji-img";
+    img.src = getEmojiImageUrl(emojiStr);
+    img.alt = emojiStr;
+    img.draggable = false;
+    img.decoding = "async";
+    img.loading = eager ? "eager" : "lazy";
+    img.onerror = () => {
+      const span = document.createElement("span");
+      span.className = "emoji-glyph";
+      span.textContent = emojiStr;
+      img.replaceWith(span);
+    };
+    return img;
+  }
+  const span = document.createElement("span");
+  span.className = "emoji-glyph";
+  span.textContent = emojiStr;
+  return span;
+}
+
+function getDisplayEmoji(item: EmojiItem): string {
+  const base = item.base || item.e;
+  if (skinPrefs[base]) return skinPrefs[base];
+  if (defaultSkinTone > 0 && item.v && item.v.length >= defaultSkinTone) {
+    return item.v[defaultSkinTone - 1];
+  }
+  return item.e;
+}
+
+function showToast(msg: string) {
+  toastEl.textContent = msg;
+  toastEl.classList.add("show");
+  if (toastTimer !== null) window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    toastEl.classList.remove("show");
+  }, 1500);
+}
+
+function syncSettingsControls() {
+  themeSeg.querySelectorAll<HTMLButtonElement>(".seg-btn").forEach((b) => {
+    b.classList.toggle("active", (b.dataset.theme === "light") === isLight);
+  });
+
+  iconSeg.querySelectorAll<HTMLButtonElement>(".icon-choice-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.icon === appIcon);
+  });
+
+  win10GlassRow.classList.toggle("hidden", isWin11);
+  glassSeg.querySelectorAll<HTMLButtonElement>(".seg-btn").forEach((b) => {
+    b.classList.toggle("active", (b.dataset.glass === "blur") === win10Blur);
+  });
+
+  togglePreviewBar.checked = showPreviewBar;
+  toggleAlwaysOnTop.checked = alwaysOnTop;
+  toggleRestoreClip.checked = restoreClipboard;
+  toggleStartup.checked = startupEnabled;
+
+  posSeg.querySelectorAll<HTMLButtonElement>(".seg-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.pos === positionMode);
+  });
+
+  skinSwatchRow.querySelectorAll<HTMLButtonElement>(".skin-swatch-btn").forEach((b) => {
+    b.classList.toggle("active", Number(b.dataset.tone) === defaultSkinTone);
+  });
+}
+
+function applyVisualState() {
+  document.body.classList.toggle("light", isLight);
+  document.body.dataset.os = isWin11 ? "win11" : "win10";
+  document.body.dataset.glass = isWin11 ? "acrylic" : win10Blur ? "blur" : "card";
+
+  previewBar.classList.toggle("hidden", settingsOpen || !showPreviewBar);
+  scrollArea.classList.toggle("hidden", settingsOpen);
+  tabbar.classList.toggle("hidden", settingsOpen);
+  settingsPanel.classList.toggle("hidden", !settingsOpen);
+  settingsBtn.classList.toggle("active-mode", settingsOpen);
+
+  syncSettingsControls();
+}
+
+let packBusy = false;
+let trashConfirmTimer: number | null = null;
+let restartConfirmTimer: number | null = null;
+
+function renderPackStatus(st: FontPackStatus) {
+  packBusy = st.busy;
+  if (st.busy) {
+    packInstallBtn.classList.add("hidden");
+    packUpdateBtn.classList.add("hidden");
+    packInstalledPill.classList.add("hidden");
+    packTrashBtn.classList.add("hidden");
+    packProgressWrap.classList.remove("hidden");
+  } else {
+    packProgressWrap.classList.add("hidden");
+    if (st.installed) {
+      packInstallBtn.classList.add("hidden");
+      packInstalledPill.classList.remove("hidden");
+      packInstalledPill.textContent = "Installed";
+      packInstalledPill.title = st.installedTag ? `Version: ${st.installedTag}` : "Installed";
+      packTrashBtn.classList.remove("hidden");
+      packUpdateBtn.classList.toggle("hidden", !st.updateAvailable);
+      if (st.updateAvailable && st.latestName) {
+        packUpdateBtn.textContent = "Update";
+        packUpdateBtn.title = `Update to ${st.latestName}`;
+      }
+      if (st.updateAvailable && st.latestName) {
+        packSub.textContent = `Update available: ${st.latestName}`;
+      } else if (st.installedTag) {
+        packSub.textContent = st.systemApplied
+          ? `${st.installedTag} · Active system-wide`
+          : `${st.installedTag} · Active in MacMoji`;
+      } else {
+        packSub.textContent = st.systemApplied
+          ? "Active system-wide on Windows"
+          : "Active in MacMoji";
+      }
+    } else {
+      packInstalledPill.classList.add("hidden");
+      packTrashBtn.classList.add("hidden");
+      packUpdateBtn.classList.add("hidden");
+      packInstallBtn.classList.remove("hidden");
+      packInstallBtn.textContent = st.latestSizeMb
+        ? `Download & Install (${st.latestSizeMb} MB)`
+        : "Download & Install";
+      packSub.textContent = st.latestName
+        ? `Latest: ${st.latestName}`
+        : "Using Windows default emojis";
+    }
+  }
+  packRestartBanner.classList.toggle("hidden", !st.pendingRestart);
+}
+
+async function refreshPackStatus(checkRemote: boolean) {
+  const local = await invoke<FontPackStatus>("get_font_pack_status").catch(() => null);
+  if (local) renderPackStatus(local);
+  if (checkRemote && !packBusy) {
+    const remote = await invoke<FontPackStatus>("check_font_pack_updates").catch(() => null);
+    if (remote) renderPackStatus(remote);
+  }
+}
+
+function setSettingsOpen(open: boolean) {
+  settingsOpen = open;
+  hideSkinPopover();
+  applyVisualState();
+  if (open) {
+    refreshPackStatus(true);
+  }
+}
+
+function renderSkinSwatches() {
+  skinSwatchRow.innerHTML = "";
+  const names = ["Default Yellow", "Light", "Medium-Light", "Medium", "Medium-Dark", "Dark"];
+  SKIN_SAMPLE_EMOJI.forEach((glyph, idx) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "skin-swatch-btn" + (idx === defaultSkinTone ? " active" : "");
+    btn.dataset.tone = String(idx);
+    btn.title = names[idx];
+    btn.appendChild(createEmojiVisual(glyph, true));
+    btn.onclick = async () => {
+      defaultSkinTone = idx;
+      const res = await invoke<SelectResponse>("set_default_skin_tone", { tone: idx }).catch(
+        () => null
+      );
+      if (res) {
+        recent = res.recent || recent;
+        skinPrefs = res.skinPrefs || {};
+      } else {
+        skinPrefs = {};
+      }
+      syncSettingsControls();
+      renderBrowseView();
+      showToast(`Default skin: ${names[idx]}`);
+    };
+    skinSwatchRow.appendChild(btn);
+  });
+}
+
+let previewImgEl: HTMLImageElement | null = null;
+let previewGlyphEl: HTMLSpanElement | null = null;
+let lastPreviewSeq = "";
+
+function setPreview(emojiStr: string, item: EmojiItem) {
+  if (lastPreviewSeq !== emojiStr) {
+    lastPreviewSeq = emojiStr;
+    if (hasHdFont) {
+      if (!previewImgEl) {
+        previewThumb.innerHTML = "";
+        previewGlyphEl = null;
+        previewImgEl = document.createElement("img");
+        previewImgEl.className = "emoji-img";
+        previewImgEl.draggable = false;
+        previewImgEl.decoding = "async";
+        previewThumb.appendChild(previewImgEl);
+      }
+      previewImgEl.src = getEmojiImageUrl(emojiStr);
+      previewImgEl.alt = emojiStr;
+    } else {
+      if (!previewGlyphEl) {
+        previewThumb.innerHTML = "";
+        previewImgEl = null;
+        previewGlyphEl = document.createElement("span");
+        previewGlyphEl.className = "emoji-glyph";
+        previewThumb.appendChild(previewGlyphEl);
+      }
+      previewGlyphEl.textContent = emojiStr;
+    }
+  }
+  previewName.textContent = item.n || "Emoji";
+  const parts: string[] = [];
+  if (item.s) parts.push(`:${item.s}:`);
+  if (item.v && item.v.length > 0) parts.push("Right-click for skin tone");
+  previewSub.textContent = parts.length > 0 ? parts.join(" · ") : "Click or press Enter to paste";
+}
+
+function resetPreview() {
+  lastPreviewSeq = "";
+  previewImgEl = null;
+  previewGlyphEl = null;
+  previewThumb.innerHTML = "";
+  previewName.textContent = "Click or Enter to paste";
+  previewSub.textContent = "Right-click for skin tone · Esc to close";
+}
+
+function renderTabs() {
+  tabbar.innerHTML = "";
+  const tabs = [{ id: "recent", name: "Frequently Used" }].concat(
+    catalog.map((c) => ({ id: c.id, name: c.name }))
+  );
+
+  for (const tab of tabs) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "tab-btn" + (tab.id === activeTab ? " active" : "");
+    btn.innerHTML = CATEGORY_ICONS[tab.id] || CATEGORY_ICONS.smileys;
+    btn.title = tab.name;
+    btn.setAttribute("aria-label", tab.name);
+    btn.dataset.id = tab.id;
+    btn.onclick = () => jumpToCategory(tab.id);
+    tabbar.appendChild(btn);
+  }
+}
+
+function setActiveTab(id: string) {
+  activeTab = id;
+  tabbar.querySelectorAll<HTMLButtonElement>(".tab-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.id === id);
+  });
+}
+
+function jumpToCategory(id: string) {
+  if (settingsOpen) setSettingsOpen(false);
+  if (searchInput.value.trim()) {
+    searchInput.value = "";
+    clearBtn.classList.remove("visible");
+    renderBrowseView();
+  }
+  setActiveTab(id);
+  const el = document.getElementById("cat-" + id);
+  if (el) {
+    ignoreScrollUntil = performance.now() + 140;
+    scrollArea.scrollTop = el.offsetTop;
+  }
+}
+
+function createEmojiBtn(item: EmojiItem, eager = false): HTMLButtonElement {
+  const base = item.base || item.e;
+  const shown = getDisplayEmoji(item);
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "emoji-btn" + (item.v && item.v.length > 0 ? " has-var" : "");
+  btn.dataset.base = base;
+  btn.dataset.shown = shown;
+  btn.setAttribute("aria-label", item.n);
+  btn.appendChild(createEmojiVisual(shown, eager));
+  (btn as HTMLButtonElement & { _emojiItem?: EmojiItem })._emojiItem = item;
+  return btn;
+}
+
+function buildSection(id: string, title: string, emojis: EmojiItem[], eager = false): HTMLElement {
+  const sec = document.createElement("section");
+  sec.id = "cat-" + id;
+  sec.className = "cat-section" + (id === "recent" ? " cat-recent" : "");
+  sec.dataset.id = id;
+
+  const hdr = document.createElement("div");
+  hdr.className = "cat-header";
+  hdr.textContent = title;
+  sec.appendChild(hdr);
+
+  if (emojis.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "recent-empty";
+    empty.textContent = "Your frequently used emojis will appear here.";
+    sec.appendChild(empty);
+    return sec;
+  }
+
+  const grid = document.createElement("div");
+  grid.className = "emoji-grid";
+  const frag = document.createDocumentFragment();
+  emojis.forEach((item, idx) => {
+    frag.appendChild(createEmojiBtn(item, eager && idx < 48));
+  });
+  grid.appendChild(frag);
+  sec.appendChild(grid);
+  if (id === "flags" && !hasHdFont) {
+    const note = document.createElement("div");
+    note.className = "recent-empty";
+    note.textContent = "Country flags require the macOS Emoji Pack — install in Settings.";
+    sec.appendChild(note);
+  }
+  return sec;
+}
+
+function collectRenderedButtons() {
+  renderedButtons = Array.from(scrollArea.querySelectorAll<HTMLButtonElement>(".emoji-btn"));
+  focusedIndex = -1;
+}
+
+function setKeyboardFocus(index: number) {
+  if (renderedButtons.length === 0) return;
+  if (focusedIndex >= 0 && focusedIndex < renderedButtons.length) {
+    renderedButtons[focusedIndex].classList.remove("kb-focus");
+  }
+  focusedIndex = Math.max(0, Math.min(renderedButtons.length - 1, index));
+  const btn = renderedButtons[focusedIndex];
+  btn.classList.add("kb-focus");
+  btn.scrollIntoView({ block: "nearest" });
+  const item = (btn as HTMLButtonElement & { _emojiItem?: EmojiItem })._emojiItem;
+  if (item) {
+    setPreview(btn.dataset.shown || item.e, item);
+  }
+}
+
+function renderBrowseView() {
+  hideSkinPopover();
+  scrollArea.innerHTML = "";
+  const frag = document.createDocumentFragment();
+  frag.appendChild(buildSection("recent", "Frequently Used", recent, true));
+  catalog.forEach((cat, i) => {
+    frag.appendChild(buildSection(cat.id, cat.name, cat.emojis, i === 0));
+  });
+  scrollArea.appendChild(frag);
+  collectRenderedButtons();
+}
+
+function refreshRecentSection() {
+  const sec = document.getElementById("cat-recent");
+  if (!sec) return;
+  let grid = sec.querySelector<HTMLDivElement>(".emoji-grid");
+  if (recent.length === 0) {
+    if (grid) {
+      sec.replaceWith(buildSection("recent", "Frequently Used", recent, true));
+      collectRenderedButtons();
+    }
+    return;
+  }
+  if (!grid) {
+    sec.replaceWith(buildSection("recent", "Frequently Used", recent, true));
+    collectRenderedButtons();
+    return;
+  }
+
+  // Update in-place by reusing existing DOM buttons so images never reload or flicker
+  const existingByBase = new Map<string, HTMLButtonElement>();
+  for (const child of Array.from(grid.children) as HTMLButtonElement[]) {
+    const b = child.dataset.base;
+    if (b) existingByBase.set(b, child);
+  }
+
+  const ordered: HTMLButtonElement[] = [];
+  for (const item of recent) {
+    const base = item.base || item.e;
+    const shown = getDisplayEmoji(item);
+    const existing = existingByBase.get(base);
+    if (existing) {
+      existingByBase.delete(base);
+      if (existing.dataset.shown !== shown) {
+        existing.dataset.shown = shown;
+        const img = existing.querySelector<HTMLImageElement>(".emoji-img");
+        if (img) {
+          img.src = getEmojiImageUrl(shown);
+          img.alt = shown;
+        } else {
+          existing.innerHTML = "";
+          existing.appendChild(createEmojiVisual(shown, true));
+        }
+      }
+      ordered.push(existing);
+    } else {
+      ordered.push(createEmojiBtn(item, true));
+    }
+  }
+
+  for (const leftover of existingByBase.values()) {
+    leftover.remove();
+  }
+
+  ordered.forEach((btn, idx) => {
+    const curAtIdx = grid!.children[idx];
+    if (curAtIdx !== btn) {
+      grid!.insertBefore(btn, curAtIdx || null);
+    }
+  });
+  collectRenderedButtons();
+}
+
+function renderSearchView(query: string) {
+  hideSkinPopover();
+  scrollArea.innerHTML = "";
+  const qLower = query.toLowerCase();
+  const terms = qLower.split(/\s+/).filter(Boolean);
+
+  const scored: Array<{ item: EmojiItem; score: number }> = [];
+  const seen = new Set<string>();
+
+  for (const cat of catalog) {
+    for (const item of cat.emojis) {
+      if (seen.has(item.e)) continue;
+      const hay = item.k || item.n.toLowerCase();
+      if (!terms.every((t) => hay.includes(t))) continue;
+
+      seen.add(item.e);
+      let score = 0;
+      const nameLower = item.n.toLowerCase();
+      const sc = (item.s || "").toLowerCase();
+      if (sc === qLower || nameLower === qLower) score += 100;
+      else if (sc.startsWith(qLower) || nameLower.startsWith(qLower)) score += 60;
+      else if (terms.some((t) => nameLower.split(/\s+/).some((w) => w.startsWith(t)))) score += 30;
+      scored.push({ item, score });
+    }
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+  const matches = scored.map((s) => s.item);
+
+  if (matches.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "empty-state";
+    empty.innerHTML = `<strong>No Results</strong>No emojis matched "${query.replace(/[<>&"]/g, "")}"`;
+    scrollArea.appendChild(empty);
+    renderedButtons = [];
+    focusedIndex = -1;
+    return;
+  }
+
+  const hdr = document.createElement("div");
+  hdr.className = "cat-header";
+  hdr.textContent = `Search Results (${matches.length})`;
+  scrollArea.appendChild(hdr);
+
+  const grid = document.createElement("div");
+  grid.className = "emoji-grid";
+  const frag = document.createDocumentFragment();
+  matches.slice(0, 240).forEach((m, idx) => {
+    frag.appendChild(createEmojiBtn(m, idx < 48));
+  });
+  grid.appendChild(frag);
+  scrollArea.appendChild(grid);
+  scrollArea.scrollTop = 0;
+  collectRenderedButtons();
+
+  if (renderedButtons.length > 0) {
+    setKeyboardFocus(0);
+  }
+}
+
+function showSkinPopover(anchorBtn: HTMLButtonElement, item: EmojiItem) {
+  const base = item.base || item.e;
+  skinPopover.innerHTML = "";
+  const variants = [base].concat(item.v);
+
+  for (const seq of variants) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "emoji-btn";
+    b.appendChild(createEmojiVisual(seq, true));
+
+    const choose = (ev: MouseEvent) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      hideSkinPopover();
+      skinPrefs[base] = seq;
+
+      document
+        .querySelectorAll<HTMLButtonElement>(`.emoji-btn[data-base="${CSS.escape(base)}"]`)
+        .forEach((el) => {
+          el.dataset.shown = seq;
+          el.innerHTML = "";
+          el.appendChild(createEmojiVisual(seq, true));
+        });
+
+      pickEmoji({ e: seq, base, n: item.n, s: item.s, k: item.k, v: item.v }, true);
+    };
+
+    b.onclick = choose;
+    b.oncontextmenu = choose;
+    skinPopover.appendChild(b);
+  }
+
+  skinPopover.classList.add("open");
+  const rect = anchorBtn.getBoundingClientRect();
+  const popW = skinPopover.offsetWidth;
+  const popH = skinPopover.offsetHeight;
+
+  const left = Math.max(
+    18,
+    Math.min(window.innerWidth - popW - 18, rect.left + rect.width / 2 - popW / 2)
+  );
+  let top = rect.top - popH - 6;
+  if (top < 54) {
+    top = rect.bottom + 6;
+  }
+  skinPopover.style.left = `${Math.round(left)}px`;
+  skinPopover.style.top = `${Math.round(top)}px`;
+}
+
+function hideSkinPopover() {
+  skinPopover.classList.remove("open");
+}
+
+async function pickEmoji(item: EmojiItem, saveSkin: boolean) {
+  try {
+    const res = await invoke<SelectResponse>("select_emoji", {
+      payload: {
+        e: item.e,
+        base: item.base || item.e,
+        n: item.n,
+        s: item.s || "",
+        k: item.k,
+        v: item.v,
+        saveSkin,
+      },
+    });
+    if (res) {
+      recent = res.recent || recent;
+      skinPrefs = res.skinPrefs || skinPrefs;
+      if (!searchInput.value.trim()) {
+        refreshRecentSection();
+      }
+    }
+  } catch (err) {
+    console.error("Failed to select emoji:", err);
+  }
+}
+
+function triggerOpenAnimation() {
+  pickerCard.classList.remove("animate-in");
+  void pickerCard.offsetWidth;
+  pickerCard.classList.add("animate-in");
+}
+
+function onPickerShown() {
+  if (settingsOpen) {
+    setSettingsOpen(false);
+  }
+  triggerOpenAnimation();
+  if (searchInput.value) {
+    searchInput.value = "";
+    clearBtn.classList.remove("visible");
+    renderBrowseView();
+  } else {
+    refreshRecentSection();
+  }
+  resetPreview();
+  const target = recent.length > 0 ? "recent" : "smileys";
+  ignoreScrollUntil = performance.now() + 140;
+  setActiveTab(target);
+  const el = document.getElementById("cat-" + target);
+  scrollArea.scrollTop = el ? el.offsetTop : 0;
+}
+
+scrollArea.addEventListener("mouseover", (ev) => {
+  const btn = (ev.target as HTMLElement | null)?.closest<HTMLButtonElement>(".emoji-btn");
+  if (!btn) return;
+  const item = (btn as HTMLButtonElement & { _emojiItem?: EmojiItem })._emojiItem;
+  if (item) {
+    setPreview(btn.dataset.shown || item.e, item);
+  }
+});
+
+scrollArea.addEventListener("click", (ev) => {
+  const btn = (ev.target as HTMLElement | null)?.closest<HTMLButtonElement>(".emoji-btn");
+  if (!btn) return;
+  ev.stopPropagation();
+  hideSkinPopover();
+  const item = (btn as HTMLButtonElement & { _emojiItem?: EmojiItem })._emojiItem;
+  if (!item) return;
+  const base = btn.dataset.base || item.base || item.e;
+  const cur = btn.dataset.shown || item.e;
+  pickEmoji({ e: cur, base, n: item.n, s: item.s, k: item.k, v: item.v }, false);
+});
+
+scrollArea.addEventListener("contextmenu", (ev) => {
+  const btn = (ev.target as HTMLElement | null)?.closest<HTMLButtonElement>(".emoji-btn");
+  if (!btn) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  const item = (btn as HTMLButtonElement & { _emojiItem?: EmojiItem })._emojiItem;
+  if (item && item.v && item.v.length > 0) {
+    showSkinPopover(btn, item);
+  }
+});
+
+scrollArea.addEventListener("scroll", () => {
+  hideSkinPopover();
+  if (performance.now() < ignoreScrollUntil || searchInput.value.trim()) return;
+  const sections = scrollArea.querySelectorAll<HTMLElement>(".cat-section");
+  const top = scrollArea.scrollTop + 32;
+  let current = sections[0]?.dataset.id || "recent";
+  for (const s of sections) {
+    if (s.offsetTop <= top) current = s.dataset.id || current;
+  }
+  if (current !== activeTab) setActiveTab(current);
+});
+
+searchInput.addEventListener("pointerdown", async () => {
+  if (settingsOpen) setSettingsOpen(false);
+  await invoke("set_search_active", { active: true }).catch(() => {});
+  searchInput.focus();
+});
+
+searchInput.addEventListener("blur", () => {
+  invoke("set_search_active", { active: false }).catch(() => {});
+});
+
+searchInput.addEventListener("input", () => {
+  if (settingsOpen) setSettingsOpen(false);
+  const q = searchInput.value.trim();
+  clearBtn.classList.toggle("visible", q.length > 0);
+  if (q) {
+    renderSearchView(q);
+  } else {
+    renderBrowseView();
+    setActiveTab(recent.length > 0 ? "recent" : "smileys");
+  }
+});
+
+clearBtn.onclick = () => {
+  searchInput.value = "";
+  clearBtn.classList.remove("visible");
+  renderBrowseView();
+  setActiveTab(recent.length > 0 ? "recent" : "smileys");
+  searchInput.focus();
+};
+
+[backBtn, settingsBtn, closeBtn].forEach((btn) => {
+  btn.addEventListener("mousedown", (e) => {
+    e.stopPropagation();
+  });
+});
+
+backBtn.onclick = (e) => {
+  e.stopPropagation();
+  invoke("send_backspace").catch(console.error);
+};
+
+settingsBtn.onclick = (e) => {
+  e.stopPropagation();
+  setSettingsOpen(!settingsOpen);
+};
+
+settingsDoneBtn.onclick = () => {
+  setSettingsOpen(false);
+};
+
+const doHidePicker = (e: Event) => {
+  e.preventDefault();
+  e.stopPropagation();
+  invoke("hide_picker").catch(() => getCurrentWindow().hide().catch(() => {}));
+};
+
+closeBtn.addEventListener("click", doHidePicker);
+closeBtn.addEventListener("pointerup", (e) => {
+  if (e.button === 0) doHidePicker(e);
+});
+
+// Settings Panel handlers
+themeSeg.querySelectorAll<HTMLButtonElement>(".seg-btn").forEach((btn) => {
+  btn.onclick = async () => {
+    const t = btn.dataset.theme === "light" ? "light" : "dark";
+    isLight = t === "light";
+    applyVisualState();
+    await invoke("set_theme", { theme: t }).catch(console.error);
+    showToast(isLight ? "Light Mode" : "Dark Mode");
+  };
+});
+
+iconSeg.querySelectorAll<HTMLButtonElement>(".icon-choice-btn").forEach((btn) => {
+  btn.onclick = async () => {
+    const choice = btn.dataset.icon === "pearl" ? "pearl" : "smoked";
+    appIcon = choice;
+    syncSettingsControls();
+    await invoke("set_app_icon", { icon: choice }).catch(console.error);
+    showToast(choice === "pearl" ? "Bright Pearl Icon" : "Smoked Glass Icon");
+  };
+});
+
+glassSeg.querySelectorAll<HTMLButtonElement>(".seg-btn").forEach((btn) => {
+  btn.onclick = async () => {
+    if (isWin11) return;
+    win10Blur = btn.dataset.glass === "blur";
+    applyVisualState();
+    await invoke("set_win10_blur", { enabled: win10Blur }).catch(console.error);
+    showToast(win10Blur ? "Windows 10 Live Blur" : "Rounded Glass Card");
+  };
+});
+
+posSeg.querySelectorAll<HTMLButtonElement>(".seg-btn").forEach((btn) => {
+  btn.onclick = async () => {
+    positionMode = btn.dataset.pos || "smart";
+    syncSettingsControls();
+    await invoke("set_position_mode", { mode: positionMode }).catch(console.error);
+    const label =
+      positionMode === "smart"
+        ? "Remember Last Position"
+        : positionMode === "bottom-right"
+        ? "Bottom-Right Corner"
+        : "Near Mouse Cursor";
+    showToast(label);
+  };
+});
+
+togglePreviewBar.onchange = async () => {
+  showPreviewBar = togglePreviewBar.checked;
+  applyVisualState();
+  await invoke("set_show_preview_bar", { enabled: showPreviewBar }).catch(console.error);
+};
+
+toggleAlwaysOnTop.onchange = async () => {
+  alwaysOnTop = toggleAlwaysOnTop.checked;
+  await invoke("set_always_on_top", { enabled: alwaysOnTop }).catch(console.error);
+  showToast(alwaysOnTop ? "Pinned Always on Top" : "Unpinned");
+};
+
+toggleRestoreClip.onchange = async () => {
+  restoreClipboard = toggleRestoreClip.checked;
+  await invoke("set_restore_clipboard", { enabled: restoreClipboard }).catch(console.error);
+};
+
+toggleStartup.onchange = async () => {
+  const actual = await invoke<boolean>("set_startup_enabled", {
+    enabled: toggleStartup.checked,
+  }).catch(() => toggleStartup.checked);
+  startupEnabled = actual;
+  toggleStartup.checked = actual;
+  showToast(actual ? "Starts with Windows" : "Startup Disabled");
+};
+
+clearRecentBtn.onclick = async () => {
+  recent = await invoke<EmojiItem[]>("clear_recent").catch(() => []);
+  refreshRecentSection();
+  showToast("Frequently Used Cleared");
+};
+
+const startPackInstall = () => {
+  if (packBusy) return;
+  packBusy = true;
+  packInstallBtn.classList.add("hidden");
+  packUpdateBtn.classList.add("hidden");
+  packInstalledPill.classList.add("hidden");
+  packTrashBtn.classList.add("hidden");
+  packProgressWrap.classList.remove("hidden");
+  packProgressFill.style.width = "2%";
+  packProgressPct.textContent = "0%";
+  packProgressMsg.textContent = "Preparing download...";
+  invoke("install_mac_emoji_pack").catch((err) => {
+    packBusy = false;
+    showToast(`Failed: ${err}`);
+    refreshPackStatus(false);
+  });
+};
+
+packInstallBtn.onclick = startPackInstall;
+packUpdateBtn.onclick = startPackInstall;
+
+packTrashBtn.onclick = async () => {
+  if (!packTrashBtn.classList.contains("confirming")) {
+    packTrashBtn.classList.add("confirming");
+    packTrashBtn.textContent = "Revert?";
+    if (trashConfirmTimer !== null) window.clearTimeout(trashConfirmTimer);
+    trashConfirmTimer = window.setTimeout(() => {
+      packTrashBtn.classList.remove("confirming");
+      packTrashBtn.innerHTML = UI_ICONS.trash;
+    }, 3000);
+    return;
+  }
+
+  if (trashConfirmTimer !== null) window.clearTimeout(trashConfirmTimer);
+  packTrashBtn.classList.remove("confirming");
+  packTrashBtn.innerHTML = UI_ICONS.trash;
+  packSub.textContent = "Reverting to Windows default emojis...";
+
+  await invoke<boolean>("uninstall_mac_emoji_pack").catch((err) => {
+    showToast(`Revert failed: ${err}`);
+  });
+  await refreshPackStatus(true);
+};
+
+packRestartNowBtn.onclick = async () => {
+  if (!packRestartNowBtn.classList.contains("confirming")) {
+    packRestartNowBtn.classList.add("confirming");
+    packRestartNowBtn.textContent = "Confirm?";
+    if (restartConfirmTimer !== null) window.clearTimeout(restartConfirmTimer);
+    restartConfirmTimer = window.setTimeout(() => {
+      packRestartNowBtn.classList.remove("confirming");
+      packRestartNowBtn.textContent = "Restart";
+    }, 3000);
+    return;
+  }
+  await invoke("restart_windows_now").catch((err) => showToast(`Restart failed: ${err}`));
+};
+
+packRestartLaterBtn.onclick = async () => {
+  packRestartBanner.classList.add("hidden");
+  await invoke("dismiss_restart_prompt").catch(() => {});
+};
+
+document.addEventListener("click", () => hideSkinPopover());
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    if (skinPopover.classList.contains("open")) {
+      hideSkinPopover();
+    } else if (settingsOpen) {
+      setSettingsOpen(false);
+    } else if (searchInput.value) {
+      clearBtn.click();
+    } else {
+      invoke("hide_picker").catch(console.error);
+    }
+    return;
+  }
+
+  if (settingsOpen) return;
+
+  if (e.key === "Backspace" && !searchInput.value && document.activeElement === searchInput) {
+    e.preventDefault();
+    invoke("send_backspace").catch(console.error);
+    return;
+  }
+
+  if (["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp"].includes(e.key)) {
+    if (renderedButtons.length === 0) return;
+    if (
+      (e.key === "ArrowLeft" || e.key === "ArrowRight") &&
+      document.activeElement === searchInput &&
+      searchInput.value.length > 0 &&
+      focusedIndex < 0
+    ) {
+      return;
+    }
+    e.preventDefault();
+    if (focusedIndex < 0) {
+      setKeyboardFocus(0);
+    } else if (e.key === "ArrowRight") {
+      setKeyboardFocus(focusedIndex + 1);
+    } else if (e.key === "ArrowLeft") {
+      setKeyboardFocus(focusedIndex - 1);
+    } else if (e.key === "ArrowDown") {
+      setKeyboardFocus(focusedIndex + COLS);
+    } else if (e.key === "ArrowUp") {
+      setKeyboardFocus(focusedIndex - COLS);
+    }
+    return;
+  }
+
+  if (e.key === "Enter" && focusedIndex >= 0 && focusedIndex < renderedButtons.length) {
+    e.preventDefault();
+    const btn = renderedButtons[focusedIndex];
+    const item = (btn as HTMLButtonElement & { _emojiItem?: EmojiItem })._emojiItem;
+    if (!item) return;
+    if (e.shiftKey && item.v && item.v.length > 0) {
+      showSkinPopover(btn, item);
+    } else {
+      btn.click();
+    }
+  }
+});
+
+async function init() {
+  const data = await invoke<InitialData>("get_initial_data");
+  catalog = data.categories;
+  recent = data.recent || [];
+  skinPrefs = data.skinPrefs || {};
+  isLight = data.theme === "light";
+  appIcon = data.appIcon === "smoked" ? "smoked" : "pearl";
+  isWin11 = data.isWin11;
+  win10Blur = data.win10Blur;
+  alwaysOnTop = data.alwaysOnTop ?? true;
+  showPreviewBar = data.showPreviewBar ?? false;
+  restoreClipboard = data.restoreClipboard ?? true;
+  defaultSkinTone = data.defaultSkinTone ?? 0;
+  startupEnabled = data.startupEnabled ?? true;
+  hasHdFont = data.hasHdFont;
+  positionMode = data.positionMode || "bottom-right";
+
+  applyVisualState();
+  renderSkinSwatches();
+  activeTab = recent.length > 0 ? "recent" : "smileys";
+  renderTabs();
+  renderBrowseView();
+
+  await listen("picker-shown", () => {
+    onPickerShown();
+  });
+
+  await listen<string>("theme-changed", (event) => {
+    isLight = event.payload === "light";
+    applyVisualState();
+  });
+
+  await listen("font-reloaded", async () => {
+    const fresh = await invoke<InitialData>("get_initial_data");
+    catalog = fresh.categories;
+    hasHdFont = fresh.hasHdFont;
+    urlCache.clear();
+    applyVisualState();
+    renderSkinSwatches();
+    renderTabs();
+    renderBrowseView();
+    if (settingsOpen) {
+      refreshPackStatus(false);
+    }
+    showToast(hasHdFont ? "macOS Emoji Pack Active" : "Using Windows Default Emojis");
+  });
+
+  await listen<FontPackProgress>("font-pack-progress", (event) => {
+    const p = event.payload;
+    if (p.stage === "error") {
+      packBusy = false;
+      packProgressWrap.classList.add("hidden");
+      showToast(p.message || "Download failed");
+      refreshPackStatus(false);
+      return;
+    }
+    if (p.stage === "done") {
+      packBusy = false;
+      packProgressFill.style.width = "100%";
+      packProgressPct.textContent = "100%";
+      packProgressMsg.textContent = p.message;
+      window.setTimeout(() => refreshPackStatus(true), 450);
+      return;
+    }
+    packBusy = true;
+    packProgressWrap.classList.remove("hidden");
+    packProgressFill.style.width = `${Math.max(2, Math.min(100, p.percent)).toFixed(1)}%`;
+    packProgressPct.textContent = `${Math.round(p.percent)}%`;
+    packProgressMsg.textContent = p.message;
+  });
+}
+
+init().catch(console.error);
