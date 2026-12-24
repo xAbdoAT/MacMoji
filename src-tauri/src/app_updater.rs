@@ -27,8 +27,6 @@ struct GhAsset {
 struct GhRelease {
     tag_name: String,
     #[serde(default)]
-    name: String,
-    #[serde(default)]
     body: String,
     #[serde(default)]
     prerelease: bool,

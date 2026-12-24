@@ -732,22 +732,22 @@ mod tests {
         gsub.extend_from_slice(&4u16.to_be_bytes());
         gsub.extend_from_slice(&8u32.to_be_bytes());
 
-        // LigatureSubstFormat1 (abs 30): format=1, coverage=6 (abs 36), ligSetCount=1, ligSet[0]=12 (abs 42)
+        // LigatureSubstFormat1 (abs 30, 8 bytes): format=1, coverage=8 (abs 38), ligSetCount=1, ligSet[0]=14 (abs 44)
         gsub.extend_from_slice(&1u16.to_be_bytes());
-        gsub.extend_from_slice(&6u16.to_be_bytes());
+        gsub.extend_from_slice(&8u16.to_be_bytes());
         gsub.extend_from_slice(&1u16.to_be_bytes());
-        gsub.extend_from_slice(&12u16.to_be_bytes());
+        gsub.extend_from_slice(&14u16.to_be_bytes());
 
-        // CoverageFormat1 (abs 36): format=1, count=1, glyph[0]=10
+        // CoverageFormat1 (abs 38, 6 bytes): format=1, count=1, glyph[0]=10
         gsub.extend_from_slice(&1u16.to_be_bytes());
         gsub.extend_from_slice(&1u16.to_be_bytes());
         gsub.extend_from_slice(&10u16.to_be_bytes());
 
-        // LigatureSet (abs 42): ligCount=1, lig[0]=4 (abs 46)
+        // LigatureSet (abs 44, 4 bytes): ligCount=1, lig[0]=4 (abs 48)
         gsub.extend_from_slice(&1u16.to_be_bytes());
         gsub.extend_from_slice(&4u16.to_be_bytes());
 
-        // Ligature (abs 46): ligGlyph=99, compCount=2, comp[1]=20
+        // Ligature (abs 48): ligGlyph=99, compCount=2, comp[1]=20
         gsub.extend_from_slice(&99u16.to_be_bytes());
         gsub.extend_from_slice(&2u16.to_be_bytes());
         gsub.extend_from_slice(&20u16.to_be_bytes());
