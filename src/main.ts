@@ -37,6 +37,32 @@ interface InitialData {
   hasHdFont: boolean;
   fontPath: string | null;
   positionMode: string;
+  appVersion: string;
+  autoCheckUpdates: boolean;
+  notifyOnUpdate: boolean;
+}
+
+interface AppUpdateStatus {
+  currentVersion: string;
+  updateAvailable: boolean;
+  latestVersion: string | null;
+  latestTag: string | null;
+  releaseNotes: string | null;
+  assetName: string | null;
+  downloadUrl: string | null;
+  assetSha256: string | null;
+  assetSizeMb: number | null;
+  checked: boolean;
+  error: string | null;
+  busy: boolean;
+}
+
+interface AppUpdateProgress {
+  stage: string;
+  percent: number;
+  downloadedMb: number;
+  totalMb: number;
+  message: string;
 }
 
 interface SelectResponse {
@@ -82,6 +108,10 @@ let defaultSkinTone = 0;
 let startupEnabled = true;
 let hasHdFont = false;
 let positionMode = "bottom-right";
+let appVersion = "1.0.0";
+let autoCheckUpdates = true;
+let notifyOnUpdate = true;
+let updateBusy = false;
 let settingsOpen = false;
 let ignoreScrollUntil = 0;
 
@@ -99,6 +129,8 @@ const searchInput = document.getElementById("search-input") as HTMLInputElement;
 const clearBtn = document.getElementById("clear-btn") as HTMLButtonElement;
 const backBtn = document.getElementById("back-btn") as HTMLButtonElement;
 const settingsBtn = document.getElementById("settings-btn") as HTMLButtonElement;
+const settingsIconSlot = document.getElementById("settings-icon-slot") as HTMLSpanElement;
+const updateDot = document.getElementById("update-dot") as HTMLSpanElement;
 const settingsDoneBtn = document.getElementById("settings-done-btn") as HTMLButtonElement;
 const closeBtn = document.getElementById("close-btn") as HTMLButtonElement;
 const previewThumb = document.getElementById("preview-thumb") as HTMLDivElement;
@@ -130,12 +162,24 @@ const togglePreviewBar = document.getElementById("toggle-preview-bar") as HTMLIn
 const toggleAlwaysOnTop = document.getElementById("toggle-always-on-top") as HTMLInputElement;
 const toggleRestoreClip = document.getElementById("toggle-restore-clip") as HTMLInputElement;
 const toggleStartup = document.getElementById("toggle-startup") as HTMLInputElement;
+const toggleAutoUpdate = document.getElementById("toggle-auto-update") as HTMLInputElement;
+const toggleNotifyUpdate = document.getElementById("toggle-notify-update") as HTMLInputElement;
+const appUpdateTitle = document.getElementById("app-update-title") as HTMLSpanElement;
+const appUpdateSub = document.getElementById("app-update-sub") as HTMLSpanElement;
+const appCheckBtn = document.getElementById("app-check-btn") as HTMLButtonElement;
+const appInstallBtn = document.getElementById("app-install-btn") as HTMLButtonElement;
+const appUpdateNotesWrap = document.getElementById("app-update-notes-wrap") as HTMLDivElement;
+const appUpdateNotes = document.getElementById("app-update-notes") as HTMLDivElement;
+const appUpdateProgressWrap = document.getElementById("app-update-progress-wrap") as HTMLDivElement;
+const appUpdateProgressFill = document.getElementById("app-update-progress-fill") as HTMLDivElement;
+const appUpdateProgressMsg = document.getElementById("app-update-progress-msg") as HTMLSpanElement;
+const appUpdateProgressPct = document.getElementById("app-update-progress-pct") as HTMLSpanElement;
 const clearRecentBtn = document.getElementById("clear-recent-btn") as HTMLButtonElement;
 
 (document.getElementById("search-icon-slot") as HTMLElement).innerHTML = UI_ICONS.search;
 (document.getElementById("clear-icon-slot") as HTMLElement).innerHTML = UI_ICONS.clear;
 backBtn.innerHTML = UI_ICONS.backspace;
-settingsBtn.innerHTML = UI_ICONS.gear;
+settingsIconSlot.innerHTML = UI_ICONS.gear;
 closeBtn.innerHTML = UI_ICONS.close;
 packTrashBtn.innerHTML = UI_ICONS.trash;
 (document.getElementById("icon-preview-smoked") as HTMLImageElement).src = smokedIconUrl;
@@ -229,6 +273,9 @@ function syncSettingsControls() {
   toggleAlwaysOnTop.checked = alwaysOnTop;
   toggleRestoreClip.checked = restoreClipboard;
   toggleStartup.checked = startupEnabled;
+  toggleAutoUpdate.checked = autoCheckUpdates;
+  toggleNotifyUpdate.checked = notifyOnUpdate;
+  appUpdateTitle.textContent = `MacMoji v${appVersion}`;
 
   posSeg.querySelectorAll<HTMLButtonElement>(".seg-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.pos === positionMode);
@@ -314,12 +361,70 @@ async function refreshPackStatus(checkRemote: boolean) {
   }
 }
 
+function renderAppUpdateStatus(st: AppUpdateStatus) {
+  updateBusy = st.busy;
+  appUpdateTitle.textContent = `MacMoji v${st.currentVersion || appVersion}`;
+  updateDot.classList.toggle("hidden", !(st.updateAvailable && notifyOnUpdate));
+
+  if (st.busy) {
+    appCheckBtn.classList.add("hidden");
+    appInstallBtn.classList.add("hidden");
+    appUpdateProgressWrap.classList.remove("hidden");
+  } else {
+    appUpdateProgressWrap.classList.add("hidden");
+    appCheckBtn.classList.remove("hidden");
+    appCheckBtn.disabled = false;
+    appCheckBtn.textContent = "Check";
+
+    if (st.updateAvailable && st.latestVersion) {
+      appInstallBtn.classList.remove("hidden");
+      appInstallBtn.textContent = st.assetSizeMb
+        ? `Update (${st.assetSizeMb} MB)`
+        : `Update to v${st.latestVersion}`;
+      appUpdateSub.textContent = `v${st.latestVersion} available`;
+      if (st.releaseNotes) {
+        appUpdateNotes.textContent = st.releaseNotes;
+        appUpdateNotesWrap.classList.remove("hidden");
+      } else {
+        appUpdateNotesWrap.classList.add("hidden");
+      }
+    } else {
+      appInstallBtn.classList.add("hidden");
+      appUpdateNotesWrap.classList.add("hidden");
+      if (st.error) {
+        appUpdateSub.textContent = st.error;
+      } else if (st.checked) {
+        appUpdateSub.textContent = "Up to date";
+      } else {
+        appUpdateSub.textContent = autoCheckUpdates
+          ? "Checks automatically in background"
+          : "Manual update check";
+      }
+    }
+  }
+}
+
+async function refreshAppUpdateStatus(force: boolean) {
+  const cached = await invoke<AppUpdateStatus>("get_app_update_status").catch(() => null);
+  if (cached) renderAppUpdateStatus(cached);
+  if (force && !updateBusy) {
+    appCheckBtn.disabled = true;
+    appCheckBtn.textContent = "Checking...";
+    appUpdateSub.textContent = "Checking GitHub Releases...";
+    const res = await invoke<AppUpdateStatus>("check_app_updates", { force: true }).catch(
+      () => null
+    );
+    if (res) renderAppUpdateStatus(res);
+  }
+}
+
 function setSettingsOpen(open: boolean) {
   settingsOpen = open;
   hideSkinPopover();
   applyVisualState();
   if (open) {
     refreshPackStatus(true);
+    refreshAppUpdateStatus(false);
   }
 }
 
@@ -924,6 +1029,38 @@ toggleStartup.onchange = async () => {
   showToast(actual ? "Starts with Windows" : "Startup Disabled");
 };
 
+toggleAutoUpdate.onchange = async () => {
+  autoCheckUpdates = toggleAutoUpdate.checked;
+  await invoke("set_auto_check_updates", { enabled: autoCheckUpdates }).catch(console.error);
+  refreshAppUpdateStatus(false);
+};
+
+toggleNotifyUpdate.onchange = async () => {
+  notifyOnUpdate = toggleNotifyUpdate.checked;
+  await invoke("set_notify_on_update", { enabled: notifyOnUpdate }).catch(console.error);
+  refreshAppUpdateStatus(false);
+};
+
+appCheckBtn.onclick = () => {
+  refreshAppUpdateStatus(true);
+};
+
+appInstallBtn.onclick = () => {
+  if (updateBusy) return;
+  updateBusy = true;
+  appCheckBtn.classList.add("hidden");
+  appInstallBtn.classList.add("hidden");
+  appUpdateProgressWrap.classList.remove("hidden");
+  appUpdateProgressFill.style.width = "3%";
+  appUpdateProgressPct.textContent = "0%";
+  appUpdateProgressMsg.textContent = "Starting download...";
+  invoke("install_app_update").catch((err) => {
+    updateBusy = false;
+    showToast(`Update failed: ${err}`);
+    refreshAppUpdateStatus(false);
+  });
+};
+
 clearRecentBtn.onclick = async () => {
   recent = await invoke<EmojiItem[]>("clear_recent").catch(() => []);
   refreshRecentSection();
@@ -1071,12 +1208,16 @@ async function init() {
   startupEnabled = data.startupEnabled ?? true;
   hasHdFont = data.hasHdFont;
   positionMode = data.positionMode || "bottom-right";
+  appVersion = data.appVersion || "1.0.0";
+  autoCheckUpdates = data.autoCheckUpdates ?? true;
+  notifyOnUpdate = data.notifyOnUpdate ?? true;
 
   applyVisualState();
   renderSkinSwatches();
   activeTab = recent.length > 0 ? "recent" : "smileys";
   renderTabs();
   renderBrowseView();
+  refreshAppUpdateStatus(false);
 
   await listen("picker-shown", () => {
     onPickerShown();
@@ -1124,6 +1265,29 @@ async function init() {
     packProgressFill.style.width = `${Math.max(2, Math.min(100, p.percent)).toFixed(1)}%`;
     packProgressPct.textContent = `${Math.round(p.percent)}%`;
     packProgressMsg.textContent = p.message;
+  });
+
+  await listen<AppUpdateStatus>("app-update-available", (event) => {
+    renderAppUpdateStatus(event.payload);
+    if (notifyOnUpdate && event.payload.latestVersion) {
+      showToast(`MacMoji v${event.payload.latestVersion} available`);
+    }
+  });
+
+  await listen<AppUpdateProgress>("app-update-progress", (event) => {
+    const p = event.payload;
+    if (p.stage === "error") {
+      updateBusy = false;
+      appUpdateProgressWrap.classList.add("hidden");
+      showToast(p.message || "Update failed");
+      refreshAppUpdateStatus(false);
+      return;
+    }
+    updateBusy = true;
+    appUpdateProgressWrap.classList.remove("hidden");
+    appUpdateProgressFill.style.width = `${Math.max(3, Math.min(100, p.percent)).toFixed(1)}%`;
+    appUpdateProgressPct.textContent = `${Math.round(p.percent)}%`;
+    appUpdateProgressMsg.textContent = p.message;
   });
 }
 

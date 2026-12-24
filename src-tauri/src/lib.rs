@@ -1,8 +1,10 @@
+mod app_updater;
 mod font_engine;
 mod font_pack;
 mod storage;
 mod win_native;
 
+use app_updater::AppUpdateStatus;
 use font_engine::FontEngine;
 use font_pack::FontPackStatus;
 use serde::{Deserialize, Serialize};
@@ -27,6 +29,8 @@ pub struct AppState {
     pub visible: AtomicBool,
     pub programmatic_move: AtomicBool,
     pub font_busy: AtomicBool,
+    pub update_busy: AtomicBool,
+    pub app_update: Mutex<AppUpdateStatus>,
     pub action_lock: Mutex<()>,
 }
 
@@ -50,6 +54,9 @@ struct InitialData {
     pending_restart: bool,
     installed_font_tag: Option<String>,
     position_mode: String,
+    app_version: String,
+    auto_check_updates: bool,
+    notify_on_update: bool,
 }
 
 #[derive(Deserialize)]
@@ -125,6 +132,9 @@ fn build_initial_data(state: &AppState) -> InitialData {
         pending_restart: config.pending_restart,
         installed_font_tag: config.installed_font_tag,
         position_mode: config.position_mode,
+        app_version: app_updater::CURRENT_VERSION.to_string(),
+        auto_check_updates: config.auto_check_updates,
+        notify_on_update: config.notify_on_update,
     }
 }
 
@@ -260,6 +270,39 @@ async fn check_font_pack_updates(app: AppHandle) -> FontPackStatus {
             pending_restart: false,
             busy: false,
         })
+}
+
+#[tauri::command]
+fn get_app_update_status(app: AppHandle) -> AppUpdateStatus {
+    app_updater::get_cached_status(&app)
+}
+
+#[tauri::command]
+async fn check_app_updates(app: AppHandle, force: bool) -> AppUpdateStatus {
+    tauri::async_runtime::spawn_blocking(move || app_updater::check_for_updates(&app, force))
+        .await
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn install_app_update(app: AppHandle) {
+    std::thread::spawn(move || {
+        app_updater::download_and_install(app);
+    });
+}
+
+#[tauri::command]
+fn set_auto_check_updates(state: State<'_, AppState>, enabled: bool) {
+    let mut cfg = state.config.lock().unwrap();
+    cfg.auto_check_updates = enabled;
+    save_config(&cfg);
+}
+
+#[tauri::command]
+fn set_notify_on_update(state: State<'_, AppState>, enabled: bool) {
+    let mut cfg = state.config.lock().unwrap();
+    cfg.notify_on_update = enabled;
+    save_config(&cfg);
 }
 
 #[tauri::command]
@@ -593,6 +636,8 @@ pub fn run() {
         visible: AtomicBool::new(false),
         programmatic_move: AtomicBool::new(false),
         font_busy: AtomicBool::new(false),
+        update_busy: AtomicBool::new(false),
+        app_update: Mutex::new(AppUpdateStatus::default()),
         action_lock: Mutex::new(()),
     };
 
@@ -645,6 +690,11 @@ pub fn run() {
             reload_font,
             get_font_pack_status,
             check_font_pack_updates,
+            get_app_update_status,
+            check_app_updates,
+            install_app_update,
+            set_auto_check_updates,
+            set_notify_on_update,
             install_mac_emoji_pack,
             uninstall_mac_emoji_pack,
             dismiss_restart_prompt,
@@ -773,6 +823,12 @@ pub fn run() {
             } else {
                 schedule_idle_memory_trim(app.handle(), 1500);
             }
+
+            let update_check_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(4));
+                let _ = app_updater::check_for_updates(&update_check_handle, false);
+            });
 
             Ok(())
         })

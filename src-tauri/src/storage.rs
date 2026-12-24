@@ -51,6 +51,12 @@ pub struct AppConfig {
     pub installed_font_size: Option<u64>,
     #[serde(default)]
     pub pending_restart: bool,
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
+    #[serde(default = "default_true")]
+    pub notify_on_update: bool,
+    #[serde(default)]
+    pub last_update_check: u64,
     #[serde(default = "default_position_mode")]
     pub position_mode: String, // "smart" | "bottom-right" | "cursor"
     #[serde(default)]
@@ -90,6 +96,9 @@ impl Default for AppConfig {
             installed_font_sha256: None,
             installed_font_size: None,
             pending_restart: false,
+            auto_check_updates: true,
+            notify_on_update: true,
+            last_update_check: 0,
             position_mode: default_position_mode(),
             last_x: None,
             last_y: None,

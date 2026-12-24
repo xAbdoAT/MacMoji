@@ -27,7 +27,10 @@
 
           <div class="topbar-actions">
             <button id="back-btn" class="icon-btn" type="button" title="Backspace in active app (⌫)"></button>
-            <button id="settings-btn" class="icon-btn" type="button" title="Settings"></button>
+            <button id="settings-btn" class="icon-btn settings-btn-wrap" type="button" title="Settings">
+              <span id="settings-icon-slot"></span>
+              <span id="update-dot" class="update-dot hidden"></span>
+            </button>
             <button id="close-btn" class="icon-btn" type="button" title="Close (Esc)"></button>
           </div>
         </header>
@@ -196,6 +199,59 @@
                   </div>
                   <label class="switch">
                     <input type="checkbox" id="toggle-startup" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <!-- App Updates -->
+            <div class="settings-group">
+              <div class="settings-group-label">App Updates</div>
+              <div class="settings-card font-pack-card">
+                <div class="font-pack-top">
+                  <div class="settings-row-text">
+                    <span class="settings-row-title" id="app-update-title">MacMoji</span>
+                    <span class="settings-row-sub" id="app-update-sub">Checking...</span>
+                  </div>
+                  <div class="font-pack-actions">
+                    <button id="app-check-btn" class="pack-later-btn" type="button">Check</button>
+                    <button id="app-install-btn" class="pack-primary-btn hidden" type="button">Update</button>
+                  </div>
+                </div>
+
+                <div id="app-update-notes-wrap" class="app-update-notes-wrap hidden">
+                  <div id="app-update-notes" class="app-update-notes"></div>
+                </div>
+
+                <div id="app-update-progress-wrap" class="pack-progress-wrap hidden">
+                  <div class="pack-progress-track">
+                    <div id="app-update-progress-fill" class="pack-progress-fill"></div>
+                  </div>
+                  <div class="pack-progress-meta">
+                    <span id="app-update-progress-msg">Starting...</span>
+                    <span id="app-update-progress-pct">0%</span>
+                  </div>
+                </div>
+
+                <div class="settings-row">
+                  <div class="settings-row-text">
+                    <span class="settings-row-title">Auto-Check for Updates</span>
+                    <span class="settings-row-sub">Check GitHub Releases silently in background</span>
+                  </div>
+                  <label class="switch">
+                    <input type="checkbox" id="toggle-auto-update" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+
+                <div class="settings-row">
+                  <div class="settings-row-text">
+                    <span class="settings-row-title">Notify When Available</span>
+                    <span class="settings-row-sub">Show badge &amp; notice when a new version is out</span>
+                  </div>
+                  <label class="switch">
+                    <input type="checkbox" id="toggle-notify-update" />
                     <span class="slider"></span>
                   </label>
                 </div>

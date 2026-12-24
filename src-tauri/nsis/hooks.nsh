@@ -5,10 +5,11 @@
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
-  ; Remove Windows Startup entry if present
-  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "MacMoji"
-  ; Revert Windows system emoji font back to seguiemj.ttf cleanly without flashing console windows
-  ReadRegStr $0 HKLM "SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts" "Segoe UI Emoji (TrueType)"
-  StrCmp $0 "AppleColorEmoji-Windows.ttf" 0 +2
-    ExecWait '"$INSTDIR\macmoji.exe" --request-uninstall-font'
+  ; Preserve Startup entry and Apple Emoji font during in-place app updates (/UPDATE)
+  IntCmp $UpdateMode 1 done_preun
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "MacMoji"
+    ReadRegStr $0 HKLM "SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts" "Segoe UI Emoji (TrueType)"
+    StrCmp $0 "AppleColorEmoji-Windows.ttf" 0 done_preun
+      ExecWait '"$INSTDIR\macmoji.exe" --request-uninstall-font'
+  done_preun:
 !macroend
