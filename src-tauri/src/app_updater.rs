@@ -11,7 +11,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const RELEASES_API_URL: &str = "https://api.github.com/repos/xAbdoAT/MacMoji/releases/latest";
-const AUTO_CHECK_INTERVAL_SECS: u64 = 6 * 3600;
+pub const AUTO_CHECK_INTERVAL_SECS: u64 = 3600;
 
 #[derive(Deserialize)]
 struct GhAsset {
@@ -233,7 +233,22 @@ pub fn get_cached_status(app: &AppHandle) -> AppUpdateStatus {
     s
 }
 
-fn refresh_update_status(app: &AppHandle, force: bool) -> AppUpdateStatus {
+fn is_check_stale(last_check: u64, already_checked: bool, now: u64) -> bool {
+    !already_checked || now.saturating_sub(last_check) >= AUTO_CHECK_INTERVAL_SECS
+}
+
+fn should_notify_for_version(
+    notify_enabled: bool,
+    update_available: bool,
+    latest_version: Option<&str>,
+    last_notified: Option<&str>,
+) -> bool {
+    notify_enabled
+        && update_available
+        && matches!(latest_version, Some(ver) if !ver.is_empty() && last_notified != Some(ver))
+}
+
+fn refresh_update_status(app: &AppHandle, force: bool, allow_os_toast: bool) -> AppUpdateStatus {
     let st = app.state::<AppState>();
     if !force {
         let (auto_enabled, last_check, already_checked) = {
@@ -241,11 +256,7 @@ fn refresh_update_status(app: &AppHandle, force: bool) -> AppUpdateStatus {
             let cached = st.app_update.lock().unwrap().checked;
             (cfg.auto_check_updates, cfg.last_update_check, cached)
         };
-        if !auto_enabled {
-            return get_cached_status(app);
-        }
-        let elapsed = now_unix_secs().saturating_sub(last_check);
-        if already_checked && elapsed < AUTO_CHECK_INTERVAL_SECS {
+        if !auto_enabled || !is_check_stale(last_check, already_checked, now_unix_secs()) {
             return get_cached_status(app);
         }
     }
@@ -257,11 +268,18 @@ fn refresh_update_status(app: &AppHandle, force: bool) -> AppUpdateStatus {
             save_config(&cfg);
             s
         }
-        Err((not_found, msg)) => AppUpdateStatus {
-            checked: true,
-            error: if force || !not_found { Some(msg) } else { None },
-            ..Default::default()
-        },
+        Err((not_found, msg)) => {
+            let prev = st.app_update.lock().unwrap().clone();
+            if !force && prev.update_available {
+                prev
+            } else {
+                AppUpdateStatus {
+                    checked: true,
+                    error: if force || !not_found { Some(msg) } else { None },
+                    ..Default::default()
+                }
+            }
+        }
     };
 
     {
@@ -269,10 +287,35 @@ fn refresh_update_status(app: &AppHandle, force: bool) -> AppUpdateStatus {
         *guard = next_status.clone();
     }
 
-    if next_status.update_available {
-        let notify = st.config.lock().unwrap().notify_on_update;
-        if notify {
+    crate::sync_tray_update_indicator(app);
+    let _ = app.emit("app-update-status", next_status.clone());
+
+    let (notify_enabled, app_icon, last_notified) = {
+        let cfg = st.config.lock().unwrap();
+        (
+            cfg.notify_on_update,
+            cfg.app_icon.clone(),
+            cfg.last_notified_version.clone(),
+        )
+    };
+    if should_notify_for_version(
+        notify_enabled,
+        next_status.update_available,
+        next_status.latest_version.as_deref(),
+        last_notified.as_deref(),
+    ) {
+        if let Some(ver) = next_status.latest_version.as_deref() {
             let _ = app.emit("app-update-available", next_status.clone());
+            let notified = if allow_os_toast {
+                crate::win_native::show_update_toast_notification(app, ver, &app_icon)
+            } else {
+                true
+            };
+            if notified {
+                let mut cfg = st.config.lock().unwrap();
+                cfg.last_notified_version = Some(ver.to_string());
+                save_config(&cfg);
+            }
         }
     }
 
@@ -281,11 +324,39 @@ fn refresh_update_status(app: &AppHandle, force: bool) -> AppUpdateStatus {
 
 pub fn check_for_updates(app: &AppHandle, force: bool) -> AppUpdateStatus {
     let st = app.state::<AppState>();
-    let busy = st.update_busy.load(std::sync::atomic::Ordering::SeqCst);
-    if busy {
+    if st.update_busy.load(std::sync::atomic::Ordering::SeqCst) {
         return get_cached_status(app);
     }
-    refresh_update_status(app, force)
+    let _check_guard = if force {
+        match st.check_lock.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    } else if let Ok(g) = st.check_lock.try_lock() {
+        g
+    } else {
+        return get_cached_status(app);
+    };
+
+    refresh_update_status(app, force, !force)
+}
+
+pub fn maybe_check_updates_on_open(app: &AppHandle) {
+    let st = app.state::<AppState>();
+    if st.update_busy.load(std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let (auto_enabled, last_check) = {
+        let cfg = st.config.lock().unwrap();
+        (cfg.auto_check_updates, cfg.last_update_check)
+    };
+    let already_checked = st.app_update.lock().unwrap().checked;
+    if auto_enabled && is_check_stale(last_check, already_checked, now_unix_secs()) {
+        let handle = app.clone();
+        std::thread::spawn(move || {
+            let _ = check_for_updates(&handle, false);
+        });
+    }
 }
 
 pub fn download_and_install(app: AppHandle) {
@@ -309,7 +380,7 @@ pub fn download_and_install(app: AppHandle) {
     let _reset = BusyReset(&app);
 
     // Refresh release metadata directly while holding update_busy so cached status never installs an older release
-    let mut status = refresh_update_status(&app, true);
+    let mut status = refresh_update_status(&app, true, false);
     status.busy = true;
     if let Some(err) = &status.error {
         emit_progress(&app, "error", 0.0, 0.0, 0.0, err);
@@ -647,5 +718,23 @@ mod tests {
             Path::new(r"C:\Users\Demo\AppData\Local\MacMoji\macmoji.exe"),
         );
         assert!(nsis_script.contains("/S /UPDATE"));
+    }
+
+    #[test]
+    fn check_staleness_respects_hourly_cadence() {
+        let base = 1_700_000_000;
+        assert!(is_check_stale(base, false, base + 10));
+        assert!(!is_check_stale(base, true, base + 3599));
+        assert!(is_check_stale(base, true, base + 3600));
+        assert!(is_check_stale(base, true, base + 7200));
+    }
+
+    #[test]
+    fn notifies_at_most_once_per_version_when_enabled() {
+        assert!(should_notify_for_version(true, true, Some("1.0.4"), None));
+        assert!(!should_notify_for_version(true, true, Some("1.0.4"), Some("1.0.4")));
+        assert!(should_notify_for_version(true, true, Some("1.0.5"), Some("1.0.4")));
+        assert!(!should_notify_for_version(false, true, Some("1.0.5"), None));
+        assert!(!should_notify_for_version(true, false, Some("1.0.4"), None));
     }
 }

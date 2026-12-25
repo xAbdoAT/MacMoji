@@ -20,6 +20,8 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
+pub type TrayBadgeState = (bool, Option<String>, String);
+
 pub struct AppState {
     pub font: RwLock<Arc<FontEngine>>,
     pub recent: Mutex<Vec<EmojiItem>>,
@@ -31,6 +33,8 @@ pub struct AppState {
     pub font_busy: AtomicBool,
     pub update_busy: AtomicBool,
     pub app_update: Mutex<AppUpdateStatus>,
+    pub check_lock: Mutex<()>,
+    pub tray_state: Mutex<Option<TrayBadgeState>>,
     pub action_lock: Mutex<()>,
 }
 
@@ -188,6 +192,14 @@ fn schedule_idle_memory_trim(app: &AppHandle, delay_ms: u64) {
 }
 
 pub fn show_picker_window(app: &AppHandle, restore_focus_from_shell: bool) {
+    show_picker_window_with_settings(app, restore_focus_from_shell, false);
+}
+
+pub fn show_picker_window_with_settings(
+    app: &AppHandle,
+    restore_focus_from_shell: bool,
+    open_settings: bool,
+) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
@@ -249,7 +261,8 @@ pub fn show_picker_window(app: &AppHandle, restore_focus_from_shell: bool) {
     win_native::show_picker_noactivate(&window, x, y);
     state.programmatic_move.store(false, Ordering::SeqCst);
     set_escape_shortcut_active(app, true);
-    let _ = app.emit("picker-shown", ());
+    let _ = app.emit("picker-shown", open_settings);
+    app_updater::maybe_check_updates_on_open(app);
 }
 
 pub fn hide_picker_window_immediate(app: &AppHandle) {
@@ -360,17 +373,30 @@ fn install_app_update(app: AppHandle) {
 }
 
 #[tauri::command]
-fn set_auto_check_updates(state: State<'_, AppState>, enabled: bool) {
-    let mut cfg = state.config.lock().unwrap();
-    cfg.auto_check_updates = enabled;
-    save_config(&cfg);
+fn set_auto_check_updates(app: AppHandle, state: State<'_, AppState>, enabled: bool) {
+    {
+        let mut cfg = state.config.lock().unwrap();
+        cfg.auto_check_updates = enabled;
+        save_config(&cfg);
+    }
+    if enabled {
+        app_updater::maybe_check_updates_on_open(&app);
+    }
 }
 
 #[tauri::command]
-fn set_notify_on_update(state: State<'_, AppState>, enabled: bool) {
-    let mut cfg = state.config.lock().unwrap();
-    cfg.notify_on_update = enabled;
-    save_config(&cfg);
+fn set_notify_on_update(app: AppHandle, state: State<'_, AppState>, enabled: bool) {
+    {
+        let mut cfg = state.config.lock().unwrap();
+        cfg.notify_on_update = enabled;
+        save_config(&cfg);
+    }
+    sync_tray_update_indicator(&app);
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    win_native::open_external_url(&url)
 }
 
 #[tauri::command]
@@ -406,32 +432,151 @@ fn restart_windows_now(state: State<'_, AppState>) -> Result<(), String> {
     win_native::restart_windows()
 }
 
-fn apply_app_icon(app: &AppHandle, variant: &str, update_shortcuts: bool) {
-    const PEARL_PNG: &[u8] = include_bytes!("../icons/variants/pearl.png");
-    const SMOKED_PNG: &[u8] = include_bytes!("../icons/variants/smoked.png");
-    const PEARL_ICO: &[u8] = include_bytes!("../icons/variants/pearl.ico");
-    const SMOKED_ICO: &[u8] = include_bytes!("../icons/variants/smoked.ico");
+const PEARL_PNG: &[u8] = include_bytes!("../icons/variants/pearl.png");
+const SMOKED_PNG: &[u8] = include_bytes!("../icons/variants/smoked.png");
+const PEARL_ICO: &[u8] = include_bytes!("../icons/variants/pearl.ico");
+const SMOKED_ICO: &[u8] = include_bytes!("../icons/variants/smoked.ico");
 
-    let is_smoked = variant == "smoked";
-    let png_bytes = if is_smoked { SMOKED_PNG } else { PEARL_PNG };
-    if let Ok(img) = tauri::image::Image::from_bytes(png_bytes) {
-        if let Some(tray) = app.tray_by_id("macmoji-tray") {
-            let _ = tray.set_icon(Some(img.clone()));
+fn blend_dot_pixel(px: &mut [u8], col: [u8; 3], cov: f32) {
+    let a = cov.clamp(0.0, 1.0);
+    if a <= 0.0 {
+        return;
+    }
+    let inv = 1.0 - a;
+    px[0] = (col[0] as f32 * a + px[0] as f32 * inv).round() as u8;
+    px[1] = (col[1] as f32 * a + px[1] as f32 * inv).round() as u8;
+    px[2] = (col[2] as f32 * a + px[2] as f32 * inv).round() as u8;
+    px[3] = (255.0 * a + px[3] as f32 * inv).round().min(255.0) as u8;
+}
+
+fn draw_update_badge_dot(rgba: &mut [u8], width: u32, height: u32) {
+    let min_dim = width.min(height) as f32;
+    let cx = width as f32 * 0.78;
+    let cy = height as f32 * 0.22;
+    let r_inner = min_dim * 0.145;
+    let r_outer = min_dim * 0.205;
+
+    let x0 = ((cx - r_outer - 2.0).floor().max(0.0)) as u32;
+    let x1 = ((cx + r_outer + 2.0).ceil().min((width - 1) as f32)) as u32;
+    let y0 = ((cy - r_outer - 2.0).floor().max(0.0)) as u32;
+    let y1 = ((cy + r_outer + 2.0).ceil().min((height - 1) as f32)) as u32;
+
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let dx = x as f32 + 0.5 - cx;
+            let dy = y as f32 + 0.5 - cy;
+            let dist = (dx * dx + dy * dy).sqrt();
+            if dist <= r_outer + 1.0 {
+                let idx = ((y * width + x) * 4) as usize;
+                let outer_cov = (r_outer + 0.5 - dist).clamp(0.0, 1.0);
+                if outer_cov > 0.0 {
+                    blend_dot_pixel(&mut rgba[idx..idx + 4], [22, 24, 28], outer_cov * 0.92);
+                }
+                let inner_cov = (r_inner + 0.5 - dist).clamp(0.0, 1.0);
+                if inner_cov > 0.0 {
+                    blend_dot_pixel(&mut rgba[idx..idx + 4], [48, 209, 88], inner_cov);
+                }
+            }
         }
-        if let Some(window) = app.get_webview_window("main") {
+    }
+}
+
+fn build_tray_menu(
+    app: &AppHandle,
+    update_version: Option<&str>,
+) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    let mut builder = MenuBuilder::new(app);
+    if let Some(ver) = update_version {
+        let update_label = format!("Update available (v{})", ver);
+        let update_item = MenuItemBuilder::with_id("open_update", update_label).build(app)?;
+        let update_sep = PredefinedMenuItem::separator(app)?;
+        builder = builder.items(&[&update_item, &update_sep]);
+    }
+    let open_item = MenuItemBuilder::with_id("open", "Open MacMoji (Alt+E)").build(app)?;
+    let theme_item =
+        MenuItemBuilder::with_id("toggle_theme", "Toggle Dark / Light Mode").build(app)?;
+    let reload_item = MenuItemBuilder::with_id("reload_font", "Reload Emoji Pack").build(app)?;
+    let sep = PredefinedMenuItem::separator(app)?;
+    let quit_item = MenuItemBuilder::with_id("quit", "Quit").build(app)?;
+    builder
+        .items(&[&open_item, &theme_item, &reload_item, &sep, &quit_item])
+        .build()
+}
+
+fn make_tray_icon_image(variant: &str, with_badge: bool) -> Option<tauri::image::Image<'static>> {
+    let png_bytes = if variant == "smoked" { SMOKED_PNG } else { PEARL_PNG };
+    let img = tauri::image::Image::from_bytes(png_bytes).ok()?;
+    let w = img.width();
+    let h = img.height();
+    let mut rgba = img.rgba().to_vec();
+    if with_badge {
+        draw_update_badge_dot(&mut rgba, w, h);
+    }
+    Some(tauri::image::Image::new_owned(rgba, w, h))
+}
+
+pub(crate) fn sync_tray_update_indicator(app: &AppHandle) {
+    let st = app.state::<AppState>();
+    let (show_badge, latest_ver) = {
+        let upd = st.app_update.lock().unwrap();
+        let notify = st.config.lock().unwrap().notify_on_update;
+        if upd.update_available && notify {
+            (true, upd.latest_version.clone())
+        } else {
+            (false, None)
+        }
+    };
+    let app_icon = st.config.lock().unwrap().app_icon.clone();
+    let desired: TrayBadgeState = (show_badge, latest_ver.clone(), app_icon.clone());
+
+    {
+        let mut guard = st.tray_state.lock().unwrap();
+        if guard.as_ref() == Some(&desired) {
+            return;
+        }
+        *guard = Some(desired);
+    }
+
+    let Some(tray) = app.tray_by_id("macmoji-tray") else {
+        return;
+    };
+
+    let tooltip = match (&latest_ver, show_badge) {
+        (Some(ver), true) => format!("MacMoji (Alt+E) — Update v{} available", ver),
+        _ => "MacMoji (Alt+E)".to_string(),
+    };
+    let _ = tray.set_tooltip(Some(tooltip));
+
+    let menu_ver = if show_badge { latest_ver.as_deref() } else { None };
+    if let Ok(menu) = build_tray_menu(app, menu_ver) {
+        let _ = tray.set_menu(Some(menu));
+    }
+
+    if let Some(icon_img) = make_tray_icon_image(&app_icon, show_badge) {
+        let _ = tray.set_icon(Some(icon_img));
+    }
+}
+
+fn apply_app_icon(app: &AppHandle, variant: &str, update_shortcuts: bool) {
+    let is_smoked = variant == "smoked";
+    if let Some(window) = app.get_webview_window("main") {
+        if let Some(img) = make_tray_icon_image(variant, false) {
             let _ = window.set_icon(img);
         }
     }
+    sync_tray_update_indicator(app);
 
     if update_shortcuts {
         let ico_name = if is_smoked { "smoked.ico" } else { "pearl.ico" };
         let ico_bytes = if is_smoked { SMOKED_ICO } else { PEARL_ICO };
+        let icon_variant = variant.to_string();
         std::thread::spawn(move || {
             let dir = storage::data_dir().join("icons");
             let _ = std::fs::create_dir_all(&dir);
             let ico_path = dir.join(ico_name);
             let _ = std::fs::write(&ico_path, ico_bytes);
             win_native::update_shortcut_icons(&ico_path);
+            win_native::ensure_toast_aumid_registered(&icon_variant);
         });
     }
 }
@@ -716,6 +861,8 @@ pub fn run() {
         font_busy: AtomicBool::new(false),
         update_busy: AtomicBool::new(false),
         app_update: Mutex::new(AppUpdateStatus::default()),
+        check_lock: Mutex::new(()),
+        tray_state: Mutex::new(None),
         action_lock: Mutex::new(()),
     };
 
@@ -780,6 +927,7 @@ pub fn run() {
             install_app_update,
             set_auto_check_updates,
             set_notify_on_update,
+            open_external_url,
             install_mac_emoji_pack,
             uninstall_mac_emoji_pack,
             dismiss_restart_prompt,
@@ -829,23 +977,14 @@ pub fn run() {
             )?;
             let _ = app.global_shortcut().register(alt_e);
 
-            let open_item = MenuItemBuilder::with_id("open", "Open MacMoji (Alt+E)").build(app)?;
-            let theme_item =
-                MenuItemBuilder::with_id("toggle_theme", "Toggle Dark / Light Mode").build(app)?;
-            let reload_item =
-                MenuItemBuilder::with_id("reload_font", "Reload Emoji Pack").build(app)?;
-            let sep = PredefinedMenuItem::separator(app)?;
-            let quit_item = MenuItemBuilder::with_id("quit", "Quit").build(app)?;
-
-            let tray_menu = MenuBuilder::new(app)
-                .items(&[&open_item, &theme_item, &reload_item, &sep, &quit_item])
-                .build()?;
+            let tray_menu = build_tray_menu(app.handle(), None)?;
 
             let mut tray_builder = TrayIconBuilder::with_id("macmoji-tray")
                 .menu(&tray_menu)
                 .tooltip("MacMoji (Alt+E)")
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id().as_ref() {
+                    "open_update" => show_picker_window_with_settings(app, true, true),
                     "open" => show_picker_window(app, true),
                     "toggle_theme" => {
                         let state = app.state::<AppState>();
@@ -923,10 +1062,38 @@ pub fn run() {
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_secs(4));
                 let _ = app_updater::check_for_updates(&update_check_handle, false);
+
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(
+                        app_updater::AUTO_CHECK_INTERVAL_SECS + 5,
+                    ));
+                    let _ = app_updater::check_for_updates(&update_check_handle, false);
+                }
             });
 
             Ok(())
         })
         .run(tauri::generate_context!())
         .expect("error while running MacMoji");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::draw_update_badge_dot;
+
+    #[test]
+    fn draws_update_badge_in_top_right_within_bounds() {
+        let mut rgba = vec![0u8; 64 * 64 * 4];
+        draw_update_badge_dot(&mut rgba, 64, 64);
+
+        let cx = (64.0f32 * 0.78) as usize;
+        let cy = (64.0f32 * 0.22) as usize;
+        let center_idx = (cy * 64 + cx) * 4;
+        assert_eq!(rgba[center_idx], 48);
+        assert_eq!(rgba[center_idx + 1], 209);
+        assert_eq!(rgba[center_idx + 2], 88);
+        assert!(rgba[center_idx + 3] > 240);
+        // Bottom-left remains untouched
+        assert_eq!(rgba[(63 * 64) * 4 + 3], 0);
+    }
 }

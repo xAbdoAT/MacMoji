@@ -5,6 +5,8 @@ mod focus;
 #[cfg(target_os = "windows")]
 mod font_sys;
 #[cfg(target_os = "windows")]
+mod notify;
+#[cfg(target_os = "windows")]
 mod shell;
 
 #[cfg(target_os = "windows")]
@@ -23,6 +25,10 @@ pub use font_sys::{
     clear_pending_restart_session, has_pending_restart_session, install_system_font_elevated,
     is_font_pending_reboot_delete, is_system_apple_font_active, mark_pending_restart_session,
     perform_elevated_font_install, perform_elevated_font_uninstall, uninstall_system_font_elevated,
+};
+#[cfg(target_os = "windows")]
+pub use notify::{
+    ensure_toast_aumid_registered, open_external_url, show_update_toast_notification,
 };
 #[cfg(target_os = "windows")]
 pub use shell::{
@@ -128,6 +134,19 @@ mod imp {
     }
     pub fn update_shortcut_icons(_ico_path: &Path) {}
     pub fn set_webview_memory_low(_window: &WebviewWindow, _low: bool) {}
+    pub fn ensure_toast_aumid_registered(_app_icon: &str) -> Option<String> {
+        None
+    }
+    pub fn show_update_toast_notification(
+        _app: &tauri::AppHandle,
+        _version: &str,
+        _app_icon: &str,
+    ) -> bool {
+        false
+    }
+    pub fn open_external_url(_url: &str) -> Result<(), String> {
+        Err("Windows only".into())
+    }
 }
 
 #[cfg(not(target_os = "windows"))]

@@ -49,7 +49,7 @@ Windows' default picker (`Win + .`) steals window focus when clicked, closes sea
 | **Multi-Pick** | Closes after one click | Stays open until `Esc` or close button |
 | **Emoji Order** | Windows-specific grid | All 8 Unicode categories + Frequently Used (`9` tabs) in iOS order |
 | **Emoji Font** | Fixed system font | Works cleanly with `seguiemj.ttf`, or installs Apple Emoji in 1 click |
-| **App Updates** | Bundled with OS updates | Built-in GitHub Releases checker with SHA-256 verification |
+| **App Updates** | Bundled with OS updates | Hourly &amp; on-open GitHub Releases checks, Windows toast + tray badge, SHA-256 verified |
 
 ---
 
@@ -153,7 +153,7 @@ npm run tauri dev     # development mode
 npm run tauri build   # release .exe and .msi installers
 ```
 
-Push a version tag (`git tag v1.0.3 && git push origin v1.0.3`) or run the workflow manually in the **Actions** tab to trigger [.github/workflows/release.yml](.github/workflows/release.yml).
+Push a version tag (`git tag v1.0.4 && git push origin v1.0.4`) or run the workflow manually in the **Actions** tab to trigger [.github/workflows/release.yml](.github/workflows/release.yml).
 
 ---
 

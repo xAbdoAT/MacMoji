@@ -3,6 +3,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { CATEGORY_ICONS, UI_ICONS } from "./icons.ts";
+import { renderReleaseNotesHtml } from "./markdown.ts";
 import { searchCatalog } from "./search.ts";
 import type {
   AppUpdateProgress,
@@ -45,6 +46,7 @@ let ignoreScrollUntil = 0;
 let renderedButtons: HTMLButtonElement[] = [];
 let focusedIndex = -1;
 let toastTimer: number | null = null;
+let lastToastedUpdateVersion: string | null = null;
 
 const pickerCard = document.getElementById("picker-card") as HTMLDivElement;
 const topbar = document.getElementById("topbar") as HTMLElement;
@@ -310,9 +312,10 @@ function renderAppUpdateStatus(st: AppUpdateStatus) {
         : `Update to v${st.latestVersion}`;
       appUpdateSub.textContent = `v${st.latestVersion} available`;
       if (st.releaseNotes) {
-        appUpdateNotes.textContent = st.releaseNotes;
+        appUpdateNotes.innerHTML = renderReleaseNotesHtml(st.releaseNotes);
         appUpdateNotesWrap.classList.remove("hidden");
       } else {
+        appUpdateNotes.innerHTML = "";
         appUpdateNotesWrap.classList.add("hidden");
       }
     } else {
@@ -784,10 +787,12 @@ function handleEscapeAction() {
   }
 }
 
-function onPickerShown() {
+function onPickerShown(openSettings = false) {
   openEpoch++;
   isHiding = false;
-  if (settingsOpen) {
+  if (openSettings) {
+    setSettingsOpen(true);
+  } else if (settingsOpen) {
     setSettingsOpen(false);
   }
   if (searchInput.value) {
@@ -1007,6 +1012,17 @@ appCheckBtn.onclick = () => {
   refreshAppUpdateStatus(true);
 };
 
+appUpdateNotes.addEventListener("click", (e) => {
+  const link = (e.target as HTMLElement | null)?.closest<HTMLAnchorElement>("a[href]");
+  if (!link) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const href = link.getAttribute("href") || "";
+  if (href.startsWith("https://") || href.startsWith("http://")) {
+    invoke("open_external_url", { url: href }).catch(console.error);
+  }
+});
+
 appInstallBtn.onclick = () => {
   if (updateBusy) return;
   updateBusy = true;
@@ -1176,8 +1192,12 @@ async function init() {
   }
   refreshAppUpdateStatus(false);
 
-  await listen("picker-shown", () => {
-    onPickerShown();
+  await listen<boolean>("picker-shown", (event) => {
+    onPickerShown(event.payload === true);
+  });
+
+  await listen("open-settings", () => {
+    setSettingsOpen(true);
   });
 
   await listen<number>("picker-prepare-hide", (event) => {
@@ -1244,10 +1264,16 @@ async function init() {
     packProgressMsg.textContent = p.message;
   });
 
+  await listen<AppUpdateStatus>("app-update-status", (event) => {
+    renderAppUpdateStatus(event.payload);
+  });
+
   await listen<AppUpdateStatus>("app-update-available", (event) => {
     renderAppUpdateStatus(event.payload);
-    if (notifyOnUpdate && event.payload.latestVersion) {
-      showToast(`MacMoji v${event.payload.latestVersion} available`);
+    const ver = event.payload.latestVersion;
+    if (notifyOnUpdate && ver && lastToastedUpdateVersion !== ver) {
+      lastToastedUpdateVersion = ver;
+      showToast(`MacMoji v${ver} available`);
     }
   });
 

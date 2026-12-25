@@ -57,6 +57,8 @@ pub struct AppConfig {
     pub notify_on_update: bool,
     #[serde(default)]
     pub last_update_check: u64,
+    #[serde(default)]
+    pub last_notified_version: Option<String>,
     #[serde(default = "default_position_mode")]
     pub position_mode: String, // "smart" | "bottom-right" | "cursor"
     #[serde(default)]
@@ -99,6 +101,7 @@ impl Default for AppConfig {
             auto_check_updates: true,
             notify_on_update: true,
             last_update_check: 0,
+            last_notified_version: None,
             position_mode: default_position_mode(),
             last_x: None,
             last_y: None,
@@ -240,6 +243,9 @@ mod tests {
         assert_eq!(cfg.app_icon, "pearl");
         assert!(cfg.restore_clipboard);
         assert_eq!(cfg.position_mode, "bottom-right");
+        assert!(cfg.auto_check_updates);
+        assert!(cfg.notify_on_update);
+        assert_eq!(cfg.last_notified_version, None);
     }
 
     #[test]
