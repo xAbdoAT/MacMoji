@@ -38,6 +38,24 @@
         <!-- Scrollable Emoji Viewport -->
         <main id="scroll-area" class="scroll-area" tabindex="-1"></main>
 
+        <!-- Clipboard History List Viewport -->
+        <section id="clipboard-view" class="clipboard-view hidden" aria-label="Clipboard History">
+          <div class="clip-filters" id="clip-filters" role="tablist" aria-label="Clipboard Filters">
+            <button type="button" class="clip-filter-btn active" data-filter="all" role="tab">All</button>
+            <button type="button" class="clip-filter-btn" data-filter="text" role="tab">Text</button>
+            <button type="button" class="clip-filter-btn" data-filter="link" role="tab">Links</button>
+            <button type="button" class="clip-filter-btn" data-filter="image" role="tab">Images</button>
+            <button type="button" class="clip-filter-btn" data-filter="favorites" role="tab">Favorites</button>
+          </div>
+
+          <div id="clip-paused-banner" class="clip-paused-banner hidden">
+            <span>Clipboard watching is paused in Settings</span>
+            <button id="clip-resume-btn" class="clip-resume-btn" type="button">Resume</button>
+          </div>
+
+          <div id="clipboard-list" class="clipboard-list" tabindex="-1"></div>
+        </section>
+
         <!-- macOS-style Settings View -->
         <section id="settings-panel" class="settings-panel hidden" aria-label="Settings">
           <div class="settings-header">
@@ -172,6 +190,18 @@
 
                 <div class="settings-row">
                   <div class="settings-row-text">
+                    <span class="settings-row-title">Clipboard Hotkey</span>
+                    <span class="settings-row-sub">Opens directly on Clipboard tab</span>
+                  </div>
+                  <div class="hotkey-controls">
+                    <button id="clip-hotkey-record-btn" class="hotkey-btn" type="button" title="Click and press a new shortcut">Alt + V</button>
+                    <button id="clip-hotkey-reset-btn" class="pack-later-btn hidden" type="button" title="Reset to Alt + V">Reset</button>
+                  </div>
+                </div>
+                <div id="clip-hotkey-error" class="settings-inline-error hidden" role="alert"></div>
+
+                <div class="settings-row">
+                  <div class="settings-row-text">
                     <span class="settings-row-title">When Picking an Emoji</span>
                     <span class="settings-row-sub">Paste into app or copy to clipboard</span>
                   </div>
@@ -222,6 +252,23 @@
                   </div>
                   <label class="switch">
                     <input type="checkbox" id="toggle-startup" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <!-- Clipboard History -->
+            <div class="settings-group">
+              <div class="settings-group-label">Clipboard History</div>
+              <div class="settings-card">
+                <div class="settings-row">
+                  <div class="settings-row-text">
+                    <span class="settings-row-title">Pause Clipboard Watching</span>
+                    <span class="settings-row-sub">Saved locally only — keeps Favorites untouched</span>
+                  </div>
+                  <label class="switch">
+                    <input type="checkbox" id="toggle-clip-paused" />
                     <span class="slider"></span>
                   </label>
                 </div>
@@ -284,6 +331,9 @@
             <!-- Data -->
             <div class="settings-group">
               <div class="settings-card">
+                <button id="clear-clip-history-btn" class="settings-danger-btn" type="button">
+                  Clear Clipboard History (Keeps Favorites)
+                </button>
                 <button id="clear-recent-btn" class="settings-danger-btn" type="button">
                   Clear Frequently Used Emojis
                 </button>
@@ -301,8 +351,8 @@
           </div>
         </footer>
 
-        <!-- macOS SF-Style 9-Category Dock -->
-        <nav class="tabbar" id="tabbar" aria-label="Emoji Categories"></nav>
+        <!-- macOS SF-Style 10-Tab Dock (9 Emoji Categories + Clipboard) -->
+        <nav class="tabbar" id="tabbar" aria-label="Emoji Categories and Clipboard"></nav>
 
         <!-- Micro Toast Notification -->
         <div id="toast" class="toast" aria-live="polite"></div>

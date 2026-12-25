@@ -1,4 +1,5 @@
 export const DEFAULT_HOTKEY = "Alt+E";
+export const DEFAULT_CLIPBOARD_HOTKEY = "Alt+V";
 export const RISKY_HOTKEY_WARNING = "This may clash with shortcuts inside apps";
 
 const MODIFIER_CODES = new Set([
@@ -188,6 +189,32 @@ export function getHotkeyNotice(hotkey: string): HotkeyNotice | null {
       level: "warning",
       message: RISKY_HOTKEY_WARNING,
     };
+  }
+  return null;
+}
+
+export function areSameHotkey(a: string, b: string): boolean {
+  const pa = parseHotkeyString(a);
+  const pb = parseHotkeyString(b);
+  if (!pa.key || !pb.key) {
+    return a.trim().toLowerCase() === b.trim().toLowerCase();
+  }
+  return (
+    pa.ctrlKey === pb.ctrlKey &&
+    pa.altKey === pb.altKey &&
+    pa.shiftKey === pb.shiftKey &&
+    pa.metaKey === pb.metaKey &&
+    pa.key.toLowerCase() === pb.key.toLowerCase()
+  );
+}
+
+export function checkHotkeyConflictError(
+  candidateCombo: string,
+  otherCombo: string,
+  otherLabel: string
+): string | null {
+  if (areSameHotkey(candidateCombo, otherCombo)) {
+    return `${candidateCombo} is already used for ${otherLabel}. Choose another.`;
   }
   return null;
 }

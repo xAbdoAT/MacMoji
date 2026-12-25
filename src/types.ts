@@ -13,6 +13,33 @@ export interface EmojiCategory {
   emojis: EmojiItem[];
 }
 
+export type ClipKind = "text" | "link" | "image";
+export type ClipFilter = "all" | "text" | "link" | "image" | "favorites";
+
+export interface ClipboardItem {
+  id: string;
+  kind: ClipKind;
+  text?: string;
+  imageFile?: string;
+  thumbFile?: string;
+  width?: number;
+  height?: number;
+  byteSize?: number;
+  contentHash: string;
+  createdAt: number;
+  favorite: boolean;
+}
+
+export interface ClipboardHistoryPayload {
+  history: ClipboardItem[];
+  favorites: ClipboardItem[];
+}
+
+export interface PickerShownPayload {
+  openSettings: boolean;
+  view: "emoji" | "clipboard";
+}
+
 export interface InitialData {
   categories: EmojiCategory[];
   recent: EmojiItem[];
@@ -35,6 +62,11 @@ export interface InitialData {
   hotkey: string;
   hotkeyWarning?: string | null;
   hotkeyNotice?: { level: "error" | "warning"; message: string } | null;
+  clipboardHotkey: string;
+  clipboardHotkeyNotice?: { level: "error" | "warning"; message: string } | null;
+  clipboardPaused: boolean;
+  clipboardHistory: ClipboardItem[];
+  clipboardFavorites: ClipboardItem[];
   selectionMode: "paste" | "copy-only";
   isVisible?: boolean;
 }

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  checkHotkeyConflictError,
+  DEFAULT_CLIPBOARD_HOTKEY,
   DEFAULT_HOTKEY,
   formatHotkeyDisplay,
   getHotkeyNotice,
@@ -139,5 +141,31 @@ describe("hotkey capture validation", () => {
       combo: "Ctrl+Shift+C",
       display: "Ctrl + Shift + C",
     });
+  });
+
+  it("supports the clipboard hotkey default and prevents assigning both hotkeys to the same combo", () => {
+    assert.equal(DEFAULT_CLIPBOARD_HOTKEY, "Alt+V");
+
+    const altV = hotkeyFromKeyEvent({
+      code: "KeyV",
+      ctrlKey: false,
+      altKey: true,
+      shiftKey: false,
+      metaKey: false,
+    });
+    assert.equal(altV.status, "valid");
+    if (altV.status === "valid") {
+      assert.equal(altV.warning, RISKY_HOTKEY_WARNING);
+    }
+
+    assert.equal(
+      checkHotkeyConflictError("Alt+E", "Alt+E", "Global Hotkey"),
+      "Alt+E is already used for Global Hotkey. Choose another."
+    );
+    assert.equal(
+      checkHotkeyConflictError("Shift+Alt+V", "Alt+Shift+V", "Clipboard Hotkey"),
+      "Shift+Alt+V is already used for Clipboard Hotkey. Choose another."
+    );
+    assert.equal(checkHotkeyConflictError("Ctrl+Shift+V", "Alt+E", "Global Hotkey"), null);
   });
 });

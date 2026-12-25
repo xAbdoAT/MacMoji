@@ -4,12 +4,19 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { CATEGORY_ICONS, UI_ICONS } from "./icons.ts";
 import {
+  checkHotkeyConflictError,
+  DEFAULT_CLIPBOARD_HOTKEY,
   DEFAULT_HOTKEY,
   formatHotkeyDisplay,
   getHotkeyNotice,
   hotkeyFromKeyEvent,
   type HotkeyNotice,
 } from "./hotkey.ts";
+import {
+  clipboardPreviewText,
+  filterClipboardItems,
+  formatClipboardItemSub,
+} from "./clipboardHistory.ts";
 import { renderReleaseNotesHtml } from "./markdown.ts";
 import {
   findRecentIndex,
@@ -23,11 +30,15 @@ import { resolveAppUpdateUiState } from "./updateStatus.ts";
 import type {
   AppUpdateProgress,
   AppUpdateStatus,
+  ClipboardHistoryPayload,
+  ClipboardItem,
+  ClipFilter,
   EmojiCategory,
   EmojiItem,
   FontPackProgress,
   FontPackStatus,
   InitialData,
+  PickerShownPayload,
   SelectResponse,
 } from "./types.ts";
 import smokedIconUrl from "../src-tauri/icons/variants/smoked.png";
@@ -36,10 +47,20 @@ import pearlIconUrl from "../src-tauri/icons/variants/pearl.png";
 const COLS = 8;
 const SKIN_SAMPLE_EMOJI = ["👋", "👋🏻", "👋🏼", "👋🏽", "👋🏾", "👋🏿"];
 
+type PickerView = "emoji" | "clipboard";
+type HotkeySlot = "main" | "clipboard";
+
 let catalog: EmojiCategory[] = [];
 let recent: EmojiItem[] = [];
 let skinPrefs: Record<string, string> = {};
+let activeView: PickerView = "emoji";
 let activeTab = "smileys";
+let clipFilter: ClipFilter = "all";
+let clipHistory: ClipboardItem[] = [];
+let clipFavorites: ClipboardItem[] = [];
+let clipboardPaused = false;
+let clipRows: HTMLElement[] = [];
+let clipFocusedIndex = -1;
 let isLight = false;
 let appIcon: "smoked" | "pearl" = "pearl";
 let isWin11 = false;
@@ -55,12 +76,16 @@ let appVersion = "1.0.0";
 let autoCheckUpdates = true;
 let notifyOnUpdate = true;
 let activeHotkey = DEFAULT_HOTKEY;
+let activeClipboardHotkey = DEFAULT_CLIPBOARD_HOTKEY;
 let hotkeyWarning: string | null = null;
-let hotkeyTransientError: string | null = null;
+const hotkeyTransientErrors: Record<HotkeySlot, string | null> = {
+  main: null,
+  clipboard: null,
+};
 let selectionMode: "paste" | "copy-only" = "paste";
 let updateBusy = false;
 let settingsOpen = false;
-let hotkeyRecording = false;
+let recordingSlot: HotkeySlot | null = null;
 let hotkeySubmitting = false;
 let hotkeyBlurArmed = false;
 let hotkeyArmTimer: number | null = null;
@@ -78,6 +103,11 @@ let lastToastedUpdateVersion: string | null = null;
 const pickerCard = document.getElementById("picker-card") as HTMLDivElement;
 const topbar = document.getElementById("topbar") as HTMLElement;
 const scrollArea = document.getElementById("scroll-area") as HTMLElement;
+const clipboardView = document.getElementById("clipboard-view") as HTMLElement;
+const clipFiltersEl = document.getElementById("clip-filters") as HTMLDivElement;
+const clipPausedBanner = document.getElementById("clip-paused-banner") as HTMLDivElement;
+const clipResumeBtn = document.getElementById("clip-resume-btn") as HTMLButtonElement;
+const clipboardList = document.getElementById("clipboard-list") as HTMLDivElement;
 const tabbar = document.getElementById("tabbar") as HTMLElement;
 const previewBar = document.getElementById("preview-bar") as HTMLElement;
 const settingsPanel = document.getElementById("settings-panel") as HTMLElement;
@@ -117,6 +147,11 @@ const posHotkeySub = document.getElementById("pos-hotkey-sub") as HTMLSpanElemen
 const hotkeyRecordBtn = document.getElementById("hotkey-record-btn") as HTMLButtonElement;
 const hotkeyResetBtn = document.getElementById("hotkey-reset-btn") as HTMLButtonElement;
 const hotkeyErrorEl = document.getElementById("hotkey-error") as HTMLDivElement;
+const clipHotkeyRecordBtn = document.getElementById("clip-hotkey-record-btn") as HTMLButtonElement;
+const clipHotkeyResetBtn = document.getElementById("clip-hotkey-reset-btn") as HTMLButtonElement;
+const clipHotkeyErrorEl = document.getElementById("clip-hotkey-error") as HTMLDivElement;
+const toggleClipPaused = document.getElementById("toggle-clip-paused") as HTMLInputElement;
+const clearClipHistoryBtn = document.getElementById("clear-clip-history-btn") as HTMLButtonElement;
 const selectionModeSeg = document.getElementById("selection-mode-seg") as HTMLDivElement;
 const restoreClipRow = document.getElementById("restore-clip-row") as HTMLDivElement;
 const restoreClipSub = document.getElementById("restore-clip-sub") as HTMLSpanElement;
@@ -175,6 +210,10 @@ function getEmojiImageUrl(emojiStr: string): string {
     urlCache.set(emojiStr, cached);
   }
   return cached;
+}
+
+function getClipboardImageUrl(assetName: string): string {
+  return convertFileSrc(assetName, "clipboard");
 }
 
 function createEmojiVisual(emojiStr: string, eager = false): HTMLElement {
@@ -311,17 +350,25 @@ function syncSettingsControls() {
     b.classList.toggle("active", (b.dataset.glass === "blur") === win10Blur);
   });
 
-  if (!hotkeyRecording) {
-    hotkeyRecordBtn.textContent = formatHotkeyDisplay(activeHotkey);
+  for (const slot of ["main", "clipboard"] as HotkeySlot[]) {
+    const isClip = slot === "clipboard";
+    const btn = isClip ? clipHotkeyRecordBtn : hotkeyRecordBtn;
+    const resetBtn = isClip ? clipHotkeyResetBtn : hotkeyResetBtn;
+    const defCombo = isClip ? DEFAULT_CLIPBOARD_HOTKEY : DEFAULT_HOTKEY;
+    const current = isClip ? activeClipboardHotkey : activeHotkey;
+    const isRec = recordingSlot === slot;
+    if (!isRec) {
+      btn.textContent = formatHotkeyDisplay(current);
+    }
+    btn.classList.toggle("recording", isRec);
+    resetBtn.classList.toggle("hidden", current === defCombo || isRec);
+    syncSlotNotice(slot);
   }
-  hotkeyRecordBtn.classList.toggle("recording", hotkeyRecording);
-  hotkeyResetBtn.classList.toggle("hidden", activeHotkey === DEFAULT_HOTKEY || hotkeyRecording);
   posHotkeySub.textContent = "Opens on ";
   const hkSpan = document.createElement("span");
   hkSpan.className = "hotkey-inline";
   hkSpan.textContent = formatHotkeyDisplay(activeHotkey);
   posHotkeySub.appendChild(hkSpan);
-  syncHotkeyNotice();
 
   selectionModeSeg.querySelectorAll<HTMLButtonElement>(".seg-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.mode === selectionMode);
@@ -337,6 +384,8 @@ function syncSettingsControls() {
   toggleAlwaysOnTop.checked = alwaysOnTop;
   toggleRestoreClip.checked = restoreClipboard;
   toggleStartup.checked = startupEnabled;
+  toggleClipPaused.checked = clipboardPaused;
+  clipPausedBanner.classList.toggle("hidden", !clipboardPaused);
   toggleAutoUpdate.checked = autoCheckUpdates;
   toggleNotifyUpdate.checked = notifyOnUpdate;
   appUpdateTitle.textContent = `MacMoji v${appVersion}`;
@@ -355,12 +404,18 @@ function applyVisualState() {
   document.body.dataset.os = isWin11 ? "win11" : "win10";
   document.body.dataset.glass = isWin11 ? "acrylic" : win10Blur ? "blur" : "card";
 
-  previewBar.classList.toggle("hidden", settingsOpen || !showPreviewBar);
-  scrollArea.classList.toggle("hidden", settingsOpen);
+  const showClip = !settingsOpen && activeView === "clipboard";
+  const showEmoji = !settingsOpen && activeView === "emoji";
+
+  previewBar.classList.toggle("hidden", !showEmoji || !showPreviewBar);
+  scrollArea.classList.toggle("hidden", !showEmoji);
+  clipboardView.classList.toggle("hidden", !showClip);
   tabbar.classList.toggle("hidden", settingsOpen);
   settingsPanel.classList.toggle("hidden", !settingsOpen);
   settingsBtn.classList.toggle("active-mode", settingsOpen);
+  searchInput.placeholder = activeView === "clipboard" ? "Search Clipboard" : "Search Emoji";
 
+  setActiveTab(activeView === "clipboard" ? "clipboard" : activeTab);
   syncSettingsControls();
 }
 
@@ -489,11 +544,12 @@ async function refreshAppUpdateStatus(force: boolean) {
 }
 
 function setSettingsOpen(open: boolean) {
-  if (!open && hotkeyRecording) {
+  if (!open && recordingSlot !== null) {
     void stopHotkeyCapture(true);
   }
   if (open) {
-    hotkeyTransientError = null;
+    hotkeyTransientErrors.main = null;
+    hotkeyTransientErrors.clipboard = null;
     if (recentUndoStack.length > 0) {
       recentUndoStack.clear();
       clearToastEl();
@@ -600,7 +656,7 @@ function renderTabs() {
   for (const tab of tabs) {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "tab-btn" + (tab.id === activeTab ? " active" : "");
+    btn.className = "tab-btn" + (activeView === "emoji" && tab.id === activeTab ? " active" : "");
     btn.innerHTML = CATEGORY_ICONS[tab.id] || CATEGORY_ICONS.smileys;
     btn.title = tab.name;
     btn.setAttribute("aria-label", tab.name);
@@ -608,18 +664,58 @@ function renderTabs() {
     btn.onclick = () => jumpToCategory(tab.id);
     tabbar.appendChild(btn);
   }
+
+  const clipBtn = document.createElement("button");
+  clipBtn.type = "button";
+  clipBtn.className =
+    "tab-btn tab-clipboard" + (activeView === "clipboard" ? " active" : "");
+  clipBtn.innerHTML = CATEGORY_ICONS.clipboard;
+  clipBtn.title = "Clipboard History";
+  clipBtn.setAttribute("aria-label", "Clipboard History");
+  clipBtn.dataset.id = "clipboard";
+  clipBtn.onclick = () => openClipboardTab();
+  tabbar.appendChild(clipBtn);
 }
 
 function setActiveTab(id: string) {
-  activeTab = id;
+  if (id !== "clipboard") {
+    activeTab = id;
+  }
+  const highlighted = activeView === "clipboard" ? "clipboard" : activeTab;
   tabbar.querySelectorAll<HTMLButtonElement>(".tab-btn").forEach((b) => {
-    b.classList.toggle("active", b.dataset.id === id);
+    b.classList.toggle("active", b.dataset.id === highlighted);
   });
+}
+
+function setActiveView(view: PickerView, clearQuery = true) {
+  const viewChanged = activeView !== view;
+  activeView = view;
+  if (clearQuery && viewChanged && searchInput.value) {
+    searchInput.value = "";
+    clearBtn.classList.remove("visible");
+    if (view === "emoji") {
+      renderBrowseView();
+    }
+  }
+  invoke("set_active_view", { view }).catch(() => {});
+  applyVisualState();
+  if (view === "clipboard") {
+    renderClipboardView();
+  }
+}
+
+function openClipboardTab() {
+  if (settingsOpen) setSettingsOpen(false);
+  hideSkinPopover();
+  setActiveView("clipboard", true);
+  clipboardList.scrollTop = 0;
 }
 
 function jumpToCategory(id: string) {
   if (settingsOpen) setSettingsOpen(false);
-  if (searchInput.value.trim()) {
+  if (activeView !== "emoji") {
+    setActiveView("emoji", true);
+  } else if (searchInput.value.trim()) {
     searchInput.value = "";
     clearBtn.classList.remove("visible");
     renderBrowseView();
@@ -775,6 +871,121 @@ function refreshRecentSection() {
   collectRenderedButtons();
 }
 
+function setClipboardKeyboardFocus(index: number) {
+  if (clipRows.length === 0) return;
+  if (clipFocusedIndex >= 0 && clipFocusedIndex < clipRows.length) {
+    clipRows[clipFocusedIndex].classList.remove("kb-focus");
+  }
+  clipFocusedIndex = Math.max(0, Math.min(clipRows.length - 1, index));
+  const row = clipRows[clipFocusedIndex];
+  row.classList.add("kb-focus");
+  row.scrollIntoView({ block: "nearest" });
+}
+
+function renderClipboardView() {
+  clipFiltersEl.querySelectorAll<HTMLButtonElement>(".clip-filter-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.filter === clipFilter);
+  });
+  clipPausedBanner.classList.toggle("hidden", !clipboardPaused);
+
+  const query = activeView === "clipboard" ? searchInput.value : "";
+  const items = filterClipboardItems(clipHistory, clipFavorites, clipFilter, query);
+
+  clipboardList.innerHTML = "";
+  clipRows = [];
+  clipFocusedIndex = -1;
+
+  if (items.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "empty-state";
+    if (query.trim()) {
+      empty.innerHTML = `<strong>No Matching Items</strong>Nothing matched "${query.trim().replace(/[<>&"]/g, "")}"`;
+    } else if (clipFilter === "favorites") {
+      empty.innerHTML =
+        "<strong>No Favorites Yet</strong>Click the star on any copied item to save it here.";
+    } else {
+      empty.innerHTML =
+        "<strong>Clipboard Empty</strong>Copied text, links, and screenshots will show up here.";
+    }
+    clipboardList.appendChild(empty);
+    return;
+  }
+
+  const now = Date.now();
+  const frag = document.createDocumentFragment();
+  for (const item of items) {
+    const row = document.createElement("div");
+    row.className = "clip-row" + (item.kind === "link" ? " is-link" : "");
+    row.dataset.id = item.id;
+    row.tabIndex = -1;
+
+    const thumb = document.createElement("div");
+    thumb.className =
+      "clip-thumb" +
+      (item.kind === "image" ? " is-image" : item.kind === "link" ? " is-link" : "");
+    if (item.kind === "image" && (item.thumbFile || item.imageFile)) {
+      const img = document.createElement("img");
+      img.className = "clip-thumb-img";
+      img.src = getClipboardImageUrl(item.thumbFile || item.imageFile || "");
+      img.alt = "Copied image";
+      img.draggable = false;
+      img.decoding = "async";
+      img.loading = "lazy";
+      thumb.appendChild(img);
+    } else {
+      thumb.innerHTML =
+        item.kind === "link"
+          ? UI_ICONS.clipLink
+          : item.kind === "image"
+          ? UI_ICONS.clipImage
+          : UI_ICONS.clipText;
+    }
+
+    const meta = document.createElement("div");
+    meta.className = "clip-meta";
+    const preview = document.createElement("div");
+    preview.className = "clip-preview";
+    preview.textContent = clipboardPreviewText(item);
+    const sub = document.createElement("div");
+    sub.className = "clip-sub";
+    sub.textContent = formatClipboardItemSub(item, now);
+    meta.appendChild(preview);
+    meta.appendChild(sub);
+
+    const starBtn = document.createElement("button");
+    starBtn.type = "button";
+    starBtn.className = "clip-star-btn" + (item.favorite ? " is-fav" : "");
+    starBtn.innerHTML = item.favorite ? UI_ICONS.starFilled : UI_ICONS.starOutline;
+    starBtn.title = item.favorite ? "Unfavorite (return to History)" : "Save to Favorites";
+    starBtn.setAttribute("aria-label", starBtn.title);
+    starBtn.onclick = async (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const updated = await invoke<ClipboardHistoryPayload>("toggle_clipboard_favorite", {
+        id: item.id,
+      }).catch(() => null);
+      if (updated) {
+        clipHistory = updated.history;
+        clipFavorites = updated.favorites;
+        renderClipboardView();
+        showToast(item.favorite ? "Moved back to History" : "Saved to Favorites");
+      }
+    };
+
+    row.onclick = (ev) => {
+      if ((ev.target as HTMLElement | null)?.closest(".clip-star-btn")) return;
+      invoke("paste_clipboard_item", { id: item.id }).catch(console.error);
+    };
+
+    row.appendChild(thumb);
+    row.appendChild(meta);
+    row.appendChild(starBtn);
+    frag.appendChild(row);
+    clipRows.push(row);
+  }
+  clipboardList.appendChild(frag);
+}
+
 function renderSearchView(query: string) {
   hideSkinPopover();
   scrollArea.innerHTML = "";
@@ -901,7 +1112,7 @@ let isHiding = false;
 let openEpoch = 0;
 let lastEscMs = 0;
 
-function resetToBrowseStartState() {
+function resetToBrowseStartState(nextView: PickerView = "emoji") {
   if (recentUndoStack.length > 0) {
     recentUndoStack.clear();
     clearToastEl();
@@ -914,16 +1125,20 @@ function resetToBrowseStartState() {
   if (searchInput.value) {
     searchInput.value = "";
     clearBtn.classList.remove("visible");
-    renderBrowseView();
+    if (activeView === "emoji") {
+      renderBrowseView();
+    }
   } else {
     refreshRecentSection();
   }
+  activeView = nextView;
   resetPreview();
   const target = recent.length > 0 ? "recent" : "smileys";
   ignoreScrollUntil = performance.now() + 140;
   setActiveTab(target);
   const el = document.getElementById("cat-" + target);
   scrollArea.scrollTop = el ? el.offsetTop : 0;
+  applyVisualState();
 }
 
 function prepareAndHide(gen?: number) {
@@ -932,7 +1147,7 @@ function prepareAndHide(gen?: number) {
   const epoch = openEpoch;
   pickerCard.classList.remove("animate-in");
   pickerCard.classList.add("pre-open");
-  resetToBrowseStartState();
+  resetToBrowseStartState("emoji");
   requestAnimationFrame(() => {
     if (openEpoch !== epoch) return;
     invoke("hide_picker", gen !== undefined ? { gen } : {}).catch(() =>
@@ -942,8 +1157,8 @@ function prepareAndHide(gen?: number) {
 }
 
 function handleEscapeAction() {
-  if (hotkeyRecording) {
-    stopHotkeyCapture(true);
+  if (recordingSlot !== null) {
+    void stopHotkeyCapture(true);
     return;
   }
   const now = performance.now();
@@ -960,25 +1175,50 @@ function handleEscapeAction() {
   }
 }
 
-function onPickerShown(openSettings = false) {
+function onPickerShown(payload: PickerShownPayload) {
   openEpoch++;
   isHiding = false;
-  if (openSettings) {
-    setSettingsOpen(true);
-  } else if (settingsOpen) {
-    setSettingsOpen(false);
-  }
+  const targetView: PickerView = payload.view === "clipboard" ? "clipboard" : "emoji";
+  activeView = targetView;
+
   if (searchInput.value) {
     searchInput.value = "";
     clearBtn.classList.remove("visible");
     renderBrowseView();
   }
-  const target = recent.length > 0 ? "recent" : "smileys";
-  const el = document.getElementById("cat-" + target);
-  if (el && Math.abs(scrollArea.scrollTop - el.offsetTop) > 2) {
-    ignoreScrollUntil = performance.now() + 140;
-    setActiveTab(target);
-    scrollArea.scrollTop = el.offsetTop;
+
+  if (payload.openSettings) {
+    setSettingsOpen(true);
+  } else {
+    if (settingsOpen) {
+      setSettingsOpen(false);
+    } else {
+      applyVisualState();
+    }
+  }
+
+  if (targetView === "clipboard") {
+    invoke<ClipboardHistoryPayload>("get_clipboard_history")
+      .then((res) => {
+        if (res) {
+          clipHistory = res.history;
+          clipFavorites = res.favorites;
+          if (activeView === "clipboard" && !settingsOpen) {
+            renderClipboardView();
+          }
+        }
+      })
+      .catch(() => {});
+    renderClipboardView();
+    clipboardList.scrollTop = 0;
+  } else {
+    const target = recent.length > 0 ? "recent" : "smileys";
+    const el = document.getElementById("cat-" + target);
+    if (el && Math.abs(scrollArea.scrollTop - el.offsetTop) > 2) {
+      ignoreScrollUntil = performance.now() + 140;
+      setActiveTab(target);
+      scrollArea.scrollTop = el.offsetTop;
+    }
   }
 
   if (pickerCard.classList.contains("pre-open")) {
@@ -1082,7 +1322,9 @@ searchInput.addEventListener("input", () => {
   if (settingsOpen) setSettingsOpen(false);
   const q = searchInput.value.trim();
   clearBtn.classList.toggle("visible", q.length > 0);
-  if (q) {
+  if (activeView === "clipboard") {
+    renderClipboardView();
+  } else if (q) {
     renderSearchView(q);
   } else {
     renderBrowseView();
@@ -1093,9 +1335,29 @@ searchInput.addEventListener("input", () => {
 clearBtn.onclick = () => {
   searchInput.value = "";
   clearBtn.classList.remove("visible");
-  renderBrowseView();
-  setActiveTab(recent.length > 0 ? "recent" : "smileys");
+  if (activeView === "clipboard") {
+    renderClipboardView();
+  } else {
+    renderBrowseView();
+    setActiveTab(recent.length > 0 ? "recent" : "smileys");
+  }
   searchInput.focus();
+};
+
+clipFiltersEl.querySelectorAll<HTMLButtonElement>(".clip-filter-btn").forEach((btn) => {
+  btn.onclick = () => {
+    clipFilter = (btn.dataset.filter as ClipFilter) || "all";
+    renderClipboardView();
+  };
+});
+
+clipResumeBtn.onclick = async () => {
+  clipboardPaused = await invoke<boolean>("set_clipboard_paused", { paused: false }).catch(
+    () => false
+  );
+  syncSettingsControls();
+  renderClipboardView();
+  showToast("Clipboard Watching Resumed");
 };
 
 [backBtn, settingsBtn, closeBtn].forEach((btn) => {
@@ -1160,32 +1422,61 @@ glassSeg.querySelectorAll<HTMLButtonElement>(".seg-btn").forEach((btn) => {
   };
 });
 
-function setHotkeyNotice(notice: HotkeyNotice | null) {
+function setSlotNoticeEl(slot: HotkeySlot, notice: HotkeyNotice | null) {
+  const el = slot === "clipboard" ? clipHotkeyErrorEl : hotkeyErrorEl;
   if (notice) {
-    hotkeyErrorEl.textContent = notice.message;
-    hotkeyErrorEl.classList.toggle("is-warning", notice.level === "warning");
-    hotkeyErrorEl.classList.remove("hidden");
+    el.textContent = notice.message;
+    el.classList.toggle("is-warning", notice.level === "warning");
+    el.classList.remove("hidden");
   } else {
-    hotkeyErrorEl.textContent = "";
-    hotkeyErrorEl.classList.remove("is-warning");
-    hotkeyErrorEl.classList.add("hidden");
+    el.textContent = "";
+    el.classList.remove("is-warning");
+    el.classList.add("hidden");
   }
 }
 
-function syncHotkeyNotice() {
-  if (hotkeyRecording) {
-    setHotkeyNotice(null);
+function syncSlotNotice(slot: HotkeySlot) {
+  if (recordingSlot === slot) {
+    setSlotNoticeEl(slot, null);
     return;
   }
-  if (hotkeyTransientError) {
-    setHotkeyNotice({ level: "error", message: hotkeyTransientError });
+  const transient = hotkeyTransientErrors[slot];
+  if (transient) {
+    setSlotNoticeEl(slot, { level: "error", message: transient });
     return;
   }
-  if (hotkeyWarning) {
-    setHotkeyNotice({ level: "error", message: hotkeyWarning });
+  if (slot === "main" && hotkeyWarning) {
+    setSlotNoticeEl(slot, { level: "error", message: hotkeyWarning });
     return;
   }
-  setHotkeyNotice(getHotkeyNotice(activeHotkey));
+  const cur = slot === "clipboard" ? activeClipboardHotkey : activeHotkey;
+  setSlotNoticeEl(slot, getHotkeyNotice(cur));
+}
+
+function slotMeta(slot: HotkeySlot) {
+  if (slot === "clipboard") {
+    return {
+      btn: clipHotkeyRecordBtn,
+      ipcCommand: "update_clipboard_hotkey",
+      defaultCombo: DEFAULT_CLIPBOARD_HOTKEY,
+      otherLabel: "Global Hotkey",
+      getOtherCombo: () => activeHotkey,
+      setCombo: (s: string) => {
+        activeClipboardHotkey = s;
+      },
+    };
+  }
+  return {
+    btn: hotkeyRecordBtn,
+    ipcCommand: "update_hotkey",
+    defaultCombo: DEFAULT_HOTKEY,
+    otherLabel: "Clipboard Hotkey",
+    getOtherCombo: () => activeClipboardHotkey,
+    setCombo: (s: string) => {
+      activeHotkey = s;
+      hotkeyWarning = null;
+    },
+  };
 }
 
 async function stopHotkeyCapture(restorePreviousOnBackend: boolean) {
@@ -1194,8 +1485,8 @@ async function stopHotkeyCapture(restorePreviousOnBackend: boolean) {
     hotkeyArmTimer = null;
   }
   hotkeyBlurArmed = false;
-  if (!hotkeyRecording) return;
-  hotkeyRecording = false;
+  if (recordingSlot === null) return;
+  recordingSlot = null;
   window.removeEventListener("keydown", handleHotkeyCaptureKeydown, true);
   syncSettingsControls();
   if (restorePreviousOnBackend) {
@@ -1204,11 +1495,13 @@ async function stopHotkeyCapture(restorePreviousOnBackend: boolean) {
 }
 
 async function handleHotkeyCaptureKeydown(e: KeyboardEvent) {
-  if (!hotkeyRecording || hotkeySubmitting) return;
+  const slot = recordingSlot;
+  if (!slot || hotkeySubmitting) return;
   e.preventDefault();
   e.stopPropagation();
   if (e.repeat) return;
 
+  const meta = slotMeta(slot);
   const parsed = hotkeyFromKeyEvent({
     code: e.code,
     ctrlKey: e.ctrlKey,
@@ -1218,7 +1511,7 @@ async function handleHotkeyCaptureKeydown(e: KeyboardEvent) {
   });
 
   if (parsed.status === "pending") {
-    hotkeyRecordBtn.textContent = parsed.preview;
+    meta.btn.textContent = parsed.preview;
     return;
   }
 
@@ -1228,7 +1521,14 @@ async function handleHotkeyCaptureKeydown(e: KeyboardEvent) {
   }
 
   if (parsed.status === "invalid") {
-    hotkeyTransientError = parsed.error;
+    hotkeyTransientErrors[slot] = parsed.error;
+    await stopHotkeyCapture(true);
+    return;
+  }
+
+  const pairErr = checkHotkeyConflictError(parsed.combo, meta.getOtherCombo(), meta.otherLabel);
+  if (pairErr) {
+    hotkeyTransientErrors[slot] = pairErr;
     await stopHotkeyCapture(true);
     return;
   }
@@ -1240,17 +1540,16 @@ async function handleHotkeyCaptureKeydown(e: KeyboardEvent) {
   }
   hotkeyBlurArmed = false;
   try {
-    const saved = await invoke<string>("update_hotkey", { hotkey: parsed.combo });
-    activeHotkey = saved;
-    hotkeyWarning = null;
-    hotkeyTransientError = null;
-    hotkeyRecording = false;
+    const saved = await invoke<string>(meta.ipcCommand, { hotkey: parsed.combo });
+    meta.setCombo(saved);
+    hotkeyTransientErrors[slot] = null;
+    recordingSlot = null;
     window.removeEventListener("keydown", handleHotkeyCaptureKeydown, true);
     syncSettingsControls();
     showToast(`Shortcut: ${formatHotkeyDisplay(saved)}`);
   } catch (err) {
-    hotkeyTransientError = typeof err === "string" ? err : String(err);
-    hotkeyRecording = false;
+    hotkeyTransientErrors[slot] = typeof err === "string" ? err : String(err);
+    recordingSlot = null;
     window.removeEventListener("keydown", handleHotkeyCaptureKeydown, true);
     syncSettingsControls();
   } finally {
@@ -1258,71 +1557,91 @@ async function handleHotkeyCaptureKeydown(e: KeyboardEvent) {
   }
 }
 
-hotkeyRecordBtn.onclick = async (e) => {
-  e.stopPropagation();
-  if (hotkeyRecording) {
-    await stopHotkeyCapture(true);
-    return;
-  }
-  hotkeyTransientError = null;
-  hotkeyRecording = true;
-  hotkeyBlurArmed = false;
-  hotkeyRecordBtn.textContent = "Press shortcut...";
-  syncSettingsControls();
-  window.addEventListener("keydown", handleHotkeyCaptureKeydown, true);
-  await invoke("begin_hotkey_capture").catch(console.error);
-  if (!hotkeyRecording) return;
-  hotkeyRecordBtn.focus();
-  requestAnimationFrame(() => {
-    if (hotkeyRecording) hotkeyRecordBtn.focus();
-  });
-  hotkeyArmTimer = window.setTimeout(() => {
-    hotkeyArmTimer = null;
-    if (hotkeyRecording) hotkeyBlurArmed = true;
-  }, 220);
-};
+function bindHotkeySlotControls(slot: HotkeySlot) {
+  const meta = slotMeta(slot);
+  const resetBtn = slot === "clipboard" ? clipHotkeyResetBtn : hotkeyResetBtn;
 
-hotkeyRecordBtn.addEventListener("blur", () => {
-  if (
-    hotkeyRecording &&
-    hotkeyBlurArmed &&
-    !hotkeySubmitting &&
-    document.activeElement !== hotkeyRecordBtn
-  ) {
-    stopHotkeyCapture(true);
-  }
-});
+  meta.btn.onclick = async (e) => {
+    e.stopPropagation();
+    if (recordingSlot === slot) {
+      await stopHotkeyCapture(true);
+      return;
+    }
+    if (recordingSlot !== null) {
+      await stopHotkeyCapture(false);
+    }
+    hotkeyTransientErrors[slot] = null;
+    recordingSlot = slot;
+    hotkeyBlurArmed = false;
+    meta.btn.textContent = "Press shortcut...";
+    syncSettingsControls();
+    window.addEventListener("keydown", handleHotkeyCaptureKeydown, true);
+    await invoke("begin_hotkey_capture").catch(console.error);
+    if (recordingSlot !== slot) return;
+    meta.btn.focus();
+    requestAnimationFrame(() => {
+      if (recordingSlot === slot) meta.btn.focus();
+    });
+    hotkeyArmTimer = window.setTimeout(() => {
+      hotkeyArmTimer = null;
+      if (recordingSlot === slot) hotkeyBlurArmed = true;
+    }, 220);
+  };
+
+  meta.btn.addEventListener("blur", () => {
+    if (
+      recordingSlot === slot &&
+      hotkeyBlurArmed &&
+      !hotkeySubmitting &&
+      document.activeElement !== meta.btn
+    ) {
+      void stopHotkeyCapture(true);
+    }
+  });
+
+  resetBtn.onclick = async () => {
+    hotkeyTransientErrors[slot] = null;
+    if (recordingSlot !== null) {
+      await stopHotkeyCapture(false);
+    }
+    const pairErr = checkHotkeyConflictError(
+      meta.defaultCombo,
+      meta.getOtherCombo(),
+      meta.otherLabel
+    );
+    if (pairErr) {
+      hotkeyTransientErrors[slot] = pairErr;
+      syncSettingsControls();
+      return;
+    }
+    try {
+      const saved = await invoke<string>(meta.ipcCommand, { hotkey: meta.defaultCombo });
+      meta.setCombo(saved);
+      syncSettingsControls();
+      showToast(`Shortcut reset to ${formatHotkeyDisplay(saved)}`);
+    } catch (err) {
+      hotkeyTransientErrors[slot] = typeof err === "string" ? err : String(err);
+      syncSettingsControls();
+    }
+  };
+}
+
+bindHotkeySlotControls("main");
+bindHotkeySlotControls("clipboard");
 
 window.addEventListener("blur", () => {
-  if (hotkeyRecording && hotkeyBlurArmed && !hotkeySubmitting) {
-    stopHotkeyCapture(true);
+  if (recordingSlot !== null && hotkeyBlurArmed && !hotkeySubmitting) {
+    void stopHotkeyCapture(true);
   }
 });
 
 document.addEventListener("pointerdown", (e) => {
-  if (!hotkeyRecording || !hotkeyBlurArmed || hotkeySubmitting) return;
+  if (recordingSlot === null || !hotkeyBlurArmed || hotkeySubmitting) return;
   const target = e.target as HTMLElement | null;
-  if (!target?.closest("#hotkey-record-btn")) {
-    stopHotkeyCapture(true);
+  if (!target?.closest(".hotkey-btn")) {
+    void stopHotkeyCapture(true);
   }
 });
-
-hotkeyResetBtn.onclick = async () => {
-  hotkeyTransientError = null;
-  if (hotkeyRecording) {
-    await stopHotkeyCapture(false);
-  }
-  try {
-    const saved = await invoke<string>("update_hotkey", { hotkey: DEFAULT_HOTKEY });
-    activeHotkey = saved;
-    hotkeyWarning = null;
-    syncSettingsControls();
-    showToast(`Shortcut reset to ${formatHotkeyDisplay(saved)}`);
-  } catch (err) {
-    hotkeyTransientError = typeof err === "string" ? err : String(err);
-    syncSettingsControls();
-  }
-};
 
 selectionModeSeg.querySelectorAll<HTMLButtonElement>(".seg-btn").forEach((btn) => {
   btn.onclick = async () => {
@@ -1378,6 +1697,16 @@ toggleStartup.onchange = async () => {
   showToast(actual ? "Starts with Windows" : "Startup Disabled");
 };
 
+toggleClipPaused.onchange = async () => {
+  const actual = await invoke<boolean>("set_clipboard_paused", {
+    paused: toggleClipPaused.checked,
+  }).catch(() => toggleClipPaused.checked);
+  clipboardPaused = actual;
+  toggleClipPaused.checked = actual;
+  clipPausedBanner.classList.toggle("hidden", !actual);
+  showToast(actual ? "Clipboard Watching Paused" : "Clipboard Watching Active");
+};
+
 toggleAutoUpdate.onchange = async () => {
   autoCheckUpdates = toggleAutoUpdate.checked;
   await invoke("set_auto_check_updates", { enabled: autoCheckUpdates }).catch(console.error);
@@ -1419,6 +1748,22 @@ appInstallBtn.onclick = () => {
     showToast(`Update failed: ${err}`);
     refreshAppUpdateStatus(false);
   });
+};
+
+clearClipHistoryBtn.onclick = async () => {
+  const updated = await invoke<ClipboardHistoryPayload>("clear_clipboard_history").catch(
+    () => null
+  );
+  if (updated) {
+    clipHistory = updated.history;
+    clipFavorites = updated.favorites;
+  } else {
+    clipHistory = [];
+  }
+  if (activeView === "clipboard") {
+    renderClipboardView();
+  }
+  showToast("Clipboard History Cleared");
 };
 
 clearRecentBtn.onclick = async () => {
@@ -1509,6 +1854,18 @@ document.addEventListener("keydown", (e) => {
   }
 
   if (["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp"].includes(e.key)) {
+    if (activeView === "clipboard") {
+      if (clipRows.length === 0) return;
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setClipboardKeyboardFocus(clipFocusedIndex < 0 ? 0 : clipFocusedIndex + 1);
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setClipboardKeyboardFocus(clipFocusedIndex < 0 ? 0 : clipFocusedIndex - 1);
+      }
+      return;
+    }
+
     if (renderedButtons.length === 0) return;
     if (
       (e.key === "ArrowLeft" || e.key === "ArrowRight") &&
@@ -1533,15 +1890,30 @@ document.addEventListener("keydown", (e) => {
     return;
   }
 
-  if (e.key === "Enter" && focusedIndex >= 0 && focusedIndex < renderedButtons.length) {
-    e.preventDefault();
-    const btn = renderedButtons[focusedIndex];
-    const item = (btn as HTMLButtonElement & { _emojiItem?: EmojiItem })._emojiItem;
-    if (!item) return;
-    if (e.shiftKey && item.v && item.v.length > 0) {
-      showSkinPopover(btn, item);
-    } else {
-      btn.click();
+  if (e.key === "Enter") {
+    if (
+      activeView === "clipboard" &&
+      clipFocusedIndex >= 0 &&
+      clipFocusedIndex < clipRows.length
+    ) {
+      e.preventDefault();
+      clipRows[clipFocusedIndex].click();
+      return;
+    }
+    if (
+      activeView === "emoji" &&
+      focusedIndex >= 0 &&
+      focusedIndex < renderedButtons.length
+    ) {
+      e.preventDefault();
+      const btn = renderedButtons[focusedIndex];
+      const item = (btn as HTMLButtonElement & { _emojiItem?: EmojiItem })._emojiItem;
+      if (!item) return;
+      if (e.shiftKey && item.v && item.v.length > 0) {
+        showSkinPopover(btn, item);
+      } else {
+        btn.click();
+      }
     }
   }
 });
@@ -1566,7 +1938,11 @@ async function init() {
   autoCheckUpdates = data.autoCheckUpdates ?? true;
   notifyOnUpdate = data.notifyOnUpdate ?? true;
   activeHotkey = data.hotkey || DEFAULT_HOTKEY;
+  activeClipboardHotkey = data.clipboardHotkey || DEFAULT_CLIPBOARD_HOTKEY;
   hotkeyWarning = data.hotkeyWarning ?? null;
+  clipboardPaused = data.clipboardPaused ?? false;
+  clipHistory = data.clipboardHistory || [];
+  clipFavorites = data.clipboardFavorites || [];
   selectionMode = data.selectionMode === "copy-only" ? "copy-only" : "paste";
 
   applyVisualState();
@@ -1574,13 +1950,31 @@ async function init() {
   activeTab = recent.length > 0 ? "recent" : "smileys";
   renderTabs();
   renderBrowseView();
+  renderClipboardView();
   if (!data.isVisible) {
     pickerCard.classList.add("pre-open");
   }
   refreshAppUpdateStatus(false);
 
-  await listen<boolean>("picker-shown", (event) => {
-    onPickerShown(event.payload === true);
+  await listen<PickerShownPayload | boolean>("picker-shown", (event) => {
+    if (typeof event.payload === "boolean") {
+      onPickerShown({ openSettings: event.payload, view: "emoji" });
+    } else {
+      onPickerShown(event.payload);
+    }
+  });
+
+  await listen<"emoji" | "clipboard">("picker-switch-view", (event) => {
+    if (settingsOpen) setSettingsOpen(false);
+    setActiveView(event.payload === "clipboard" ? "clipboard" : "emoji", true);
+  });
+
+  await listen<ClipboardHistoryPayload>("clipboard-history-changed", (event) => {
+    clipHistory = event.payload.history || [];
+    clipFavorites = event.payload.favorites || [];
+    if (activeView === "clipboard" && !settingsOpen) {
+      renderClipboardView();
+    }
   });
 
   await listen("open-settings", () => {

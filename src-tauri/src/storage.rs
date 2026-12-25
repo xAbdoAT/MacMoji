@@ -61,6 +61,10 @@ pub struct AppConfig {
     pub last_notified_version: Option<String>,
     #[serde(default = "default_hotkey")]
     pub hotkey: String,
+    #[serde(default = "default_clipboard_hotkey")]
+    pub clipboard_hotkey: String,
+    #[serde(default)]
+    pub clipboard_paused: bool,
     #[serde(default = "default_selection_mode")]
     pub selection_mode: String, // "paste" | "copy-only"
     #[serde(default = "default_position_mode")]
@@ -91,6 +95,10 @@ fn default_hotkey() -> String {
     "Alt+E".to_string()
 }
 
+fn default_clipboard_hotkey() -> String {
+    "Alt+V".to_string()
+}
+
 fn default_selection_mode() -> String {
     "paste".to_string()
 }
@@ -115,6 +123,8 @@ impl Default for AppConfig {
             last_update_check: 0,
             last_notified_version: None,
             hotkey: default_hotkey(),
+            clipboard_hotkey: default_clipboard_hotkey(),
+            clipboard_paused: false,
             selection_mode: default_selection_mode(),
             position_mode: default_position_mode(),
             last_x: None,
@@ -290,6 +300,8 @@ mod tests {
         assert!(cfg.auto_check_updates);
         assert!(cfg.notify_on_update);
         assert_eq!(cfg.hotkey, "Alt+E");
+        assert_eq!(cfg.clipboard_hotkey, "Alt+V");
+        assert!(!cfg.clipboard_paused);
         assert_eq!(cfg.selection_mode, "paste");
     }
 
@@ -301,6 +313,8 @@ mod tests {
         assert!(cfg.restore_clipboard);
         assert_eq!(cfg.position_mode, "bottom-right");
         assert_eq!(cfg.hotkey, "Alt+E");
+        assert_eq!(cfg.clipboard_hotkey, "Alt+V");
+        assert!(!cfg.clipboard_paused);
         assert_eq!(cfg.selection_mode, "paste");
         assert!(cfg.auto_check_updates);
         assert!(cfg.notify_on_update);

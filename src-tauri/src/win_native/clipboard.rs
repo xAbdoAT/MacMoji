@@ -1,7 +1,8 @@
 use super::focus::ensure_target_focused_if_needed;
+use std::collections::VecDeque;
 use std::mem::{size_of, zeroed};
 use std::ptr::copy_nonoverlapping;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
@@ -55,12 +56,67 @@ static CLIPBOARD_SESSION: Mutex<Option<PendingClipboardRestore>> = Mutex::new(No
 static CLIPBOARD_OP_LOCK: Mutex<()> = Mutex::new(());
 static RESTORE_GEN: AtomicU64 = AtomicU64::new(0);
 static HISTORY_EXCLUSION_FORMATS: OnceLock<(u32, u32)> = OnceLock::new();
+static PNG_CLIP_FORMAT: OnceLock<u32> = OnceLock::new();
+static INTERNAL_WRITE_DEPTH: AtomicUsize = AtomicUsize::new(0);
+static IGNORED_SEQ_NUMS: OnceLock<Mutex<VecDeque<u32>>> = OnceLock::new();
 
 fn to_wide_z(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-fn get_history_exclusion_formats() -> (u32, u32) {
+fn ignored_seqs_lock() -> &'static Mutex<VecDeque<u32>> {
+    IGNORED_SEQ_NUMS.get_or_init(|| Mutex::new(VecDeque::with_capacity(64)))
+}
+
+pub(crate) fn record_ignored_sequence(seq: u32) {
+    if seq == 0 {
+        return;
+    }
+    if let Ok(mut ring) = ignored_seqs_lock().lock() {
+        if !ring.contains(&seq) {
+            if ring.len() >= 64 {
+                ring.pop_front();
+            }
+            ring.push_back(seq);
+        }
+    }
+}
+
+pub(crate) fn should_ignore_sequence(seq: u32) -> bool {
+    if INTERNAL_WRITE_DEPTH.load(Ordering::SeqCst) > 0 {
+        return true;
+    }
+    ignored_seqs_lock()
+        .lock()
+        .map(|ring| ring.contains(&seq))
+        .unwrap_or(false)
+}
+
+struct InternalClipWriteGuard;
+
+impl InternalClipWriteGuard {
+    fn begin() -> Self {
+        INTERNAL_WRITE_DEPTH.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+
+    fn note_now(&self) {
+        record_ignored_sequence(unsafe { GetClipboardSequenceNumber() });
+    }
+}
+
+impl Drop for InternalClipWriteGuard {
+    fn drop(&mut self) {
+        self.note_now();
+        INTERNAL_WRITE_DEPTH.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+pub(crate) fn get_png_clipboard_format() -> u32 {
+    *PNG_CLIP_FORMAT.get_or_init(|| unsafe { RegisterClipboardFormatW(to_wide_z("PNG").as_ptr()) })
+}
+
+pub(crate) fn get_history_exclusion_formats() -> (u32, u32) {
     *HISTORY_EXCLUSION_FORMATS.get_or_init(|| unsafe {
         let f_hist = RegisterClipboardFormatW(to_wide_z("CanIncludeInClipboardHistory").as_ptr());
         let f_proc = RegisterClipboardFormatW(
@@ -193,10 +249,34 @@ fn capture_clipboard_snapshot() -> ClipCapture {
     }
 }
 
+unsafe fn alloc_and_set_clipboard_bytes(fmt: u32, bytes: &[u8]) -> bool {
+    if fmt == 0 || bytes.is_empty() {
+        return false;
+    }
+    let hmem = GlobalAlloc(GMEM_MOVEABLE, bytes.len());
+    if hmem.is_null() {
+        return false;
+    }
+    let ptr = GlobalLock(hmem) as *mut u8;
+    if !ptr.is_null() {
+        copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
+        GlobalUnlock(hmem);
+        if SetClipboardData(fmt, hmem as _).is_null() {
+            GlobalFree(hmem);
+            return false;
+        }
+        true
+    } else {
+        GlobalFree(hmem);
+        false
+    }
+}
+
 fn restore_clipboard_snapshot(snapshot: &[SavedClipFormat], expected_seq: u32) {
     if unsafe { GetClipboardSequenceNumber() } != expected_seq {
         return;
     }
+    let internal = InternalClipWriteGuard::begin();
     unsafe {
         for _ in 0..6 {
             if OpenClipboard(std::ptr::null_mut()) != 0 {
@@ -206,26 +286,12 @@ fn restore_clipboard_snapshot(snapshot: &[SavedClipFormat], expected_seq: u32) {
                 }
                 EmptyClipboard();
                 for item in snapshot {
-                    if item.data.is_empty() {
-                        continue;
-                    }
-                    let hmem = GlobalAlloc(GMEM_MOVEABLE, item.data.len());
-                    if hmem.is_null() {
-                        continue;
-                    }
-                    let ptr = GlobalLock(hmem) as *mut u8;
-                    if !ptr.is_null() {
-                        copy_nonoverlapping(item.data.as_ptr(), ptr, item.data.len());
-                        GlobalUnlock(hmem);
-                        if SetClipboardData(item.format, hmem as _).is_null() {
-                            GlobalFree(hmem);
-                        }
-                    } else {
-                        GlobalFree(hmem);
-                    }
+                    alloc_and_set_clipboard_bytes(item.format, &item.data);
                 }
                 apply_clipboard_history_exclusion();
+                internal.note_now();
                 CloseClipboard();
+                internal.note_now();
                 return;
             }
             thread::sleep(Duration::from_millis(20));
@@ -236,6 +302,7 @@ fn restore_clipboard_snapshot(snapshot: &[SavedClipFormat], expected_seq: u32) {
 fn write_clipboard_text(text: &str, exclude_from_history: bool) -> Option<u32> {
     let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
     let bytes = wide.len() * size_of::<u16>();
+    let internal = InternalClipWriteGuard::begin();
 
     unsafe {
         for _ in 0..6 {
@@ -251,20 +318,49 @@ fn write_clipboard_text(text: &str, exclude_from_history: bool) -> Option<u32> {
                         if !ok {
                             GlobalFree(hmem);
                         } else if exclude_from_history {
-                            // Only Paste mode suppresses Win+V history; Copy Only keeps the copied emoji available
+                            // Only Paste mode suppresses Win+V history; Copy Only keeps copied emojis available
                             apply_clipboard_history_exclusion();
                         }
+                        internal.note_now();
                         CloseClipboard();
-                        return if ok {
-                            Some(GetClipboardSequenceNumber())
-                        } else {
-                            None
-                        };
+                        let seq_after = GetClipboardSequenceNumber();
+                        internal.note_now();
+                        return if ok { Some(seq_after) } else { None };
                     }
                     GlobalFree(hmem);
                 }
+                internal.note_now();
                 CloseClipboard();
                 return None;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        None
+    }
+}
+
+fn write_clipboard_image(png_bytes: &[u8], exclude_from_history: bool) -> Option<u32> {
+    let png_fmt = get_png_clipboard_format();
+    let dib_bytes = crate::clip_image::decode_png_to_rgba(png_bytes)
+        .and_then(|(w, h, rgba)| crate::clip_image::encode_dib_from_rgba(w, h, &rgba));
+    let internal = InternalClipWriteGuard::begin();
+
+    unsafe {
+        for _ in 0..6 {
+            if OpenClipboard(std::ptr::null_mut()) != 0 {
+                EmptyClipboard();
+                let mut ok = alloc_and_set_clipboard_bytes(png_fmt, png_bytes);
+                if let Some(dib) = &dib_bytes {
+                    ok = alloc_and_set_clipboard_bytes(CF_DIB, dib) || ok;
+                }
+                if ok && exclude_from_history {
+                    apply_clipboard_history_exclusion();
+                }
+                internal.note_now();
+                CloseClipboard();
+                let seq_after = GetClipboardSequenceNumber();
+                internal.note_now();
+                return if ok { Some(seq_after) } else { None };
             }
             thread::sleep(Duration::from_millis(20));
         }
@@ -321,12 +417,15 @@ pub fn flush_pending_clipboard_restore() {
     }
 }
 
-pub fn paste_emoji_to_target(
+fn paste_with_writer<F>(
     window: Option<WebviewWindow>,
     target_hwnd: isize,
-    emoji: String,
     restore_clipboard: bool,
-) -> PasteOutcome {
+    write_fn: F,
+) -> PasteOutcome
+where
+    F: FnOnce() -> Option<u32>,
+{
     // Cancel any sleeping debounce timer BEFORE acquiring clipboard lock
     let burst_gen = RESTORE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
 
@@ -350,8 +449,7 @@ pub fn paste_emoji_to_target(
             ClipCapture::Saved(items) => Some(items),
         };
 
-        let Some(our_seq) = write_clipboard_text(&emoji, should_exclude_history_in_mode(false))
-        else {
+        let Some(our_seq) = write_fn() else {
             if let Some(snapshot) = items {
                 *CLIPBOARD_SESSION.lock().unwrap() = Some(PendingClipboardRestore {
                     snapshot,
@@ -384,6 +482,39 @@ pub fn paste_emoji_to_target(
         schedule_debounced_restore(burst_gen);
     }
     PasteOutcome::Pasted
+}
+
+pub fn paste_emoji_to_target(
+    window: Option<WebviewWindow>,
+    target_hwnd: isize,
+    emoji: String,
+    restore_clipboard: bool,
+) -> PasteOutcome {
+    paste_with_writer(window, target_hwnd, restore_clipboard, || {
+        write_clipboard_text(&emoji, should_exclude_history_in_mode(false))
+    })
+}
+
+pub fn paste_clipboard_text_to_target(
+    window: Option<WebviewWindow>,
+    target_hwnd: isize,
+    text: String,
+    restore_clipboard: bool,
+) -> PasteOutcome {
+    paste_with_writer(window, target_hwnd, restore_clipboard, || {
+        write_clipboard_text(&text, true)
+    })
+}
+
+pub fn paste_clipboard_image_to_target(
+    window: Option<WebviewWindow>,
+    target_hwnd: isize,
+    png_bytes: Vec<u8>,
+    restore_clipboard: bool,
+) -> PasteOutcome {
+    paste_with_writer(window, target_hwnd, restore_clipboard, || {
+        write_clipboard_image(&png_bytes, true)
+    })
 }
 
 pub fn copy_emoji_only_to_clipboard(emoji: String) -> PasteOutcome {
@@ -450,5 +581,12 @@ mod tests {
     fn suppresses_history_only_in_paste_mode() {
         assert!(should_exclude_history_in_mode(false));
         assert!(!should_exclude_history_in_mode(true));
+    }
+
+    #[test]
+    fn tracks_internal_write_sequences_to_prevent_self_capture() {
+        record_ignored_sequence(4242);
+        assert!(should_ignore_sequence(4242));
+        assert!(!should_ignore_sequence(9999));
     }
 }

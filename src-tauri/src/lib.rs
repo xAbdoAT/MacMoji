@@ -1,4 +1,6 @@
 mod app_updater;
+mod clip_history;
+mod clip_image;
 mod font_engine;
 mod font_pack;
 mod hotkey;
@@ -6,6 +8,11 @@ mod storage;
 mod win_native;
 
 use app_updater::AppUpdateStatus;
+use clip_history::{
+    add_text_entry, clear_non_favorite_history, clipboard_assets_dir, delete_asset_files,
+    is_safe_asset_name, load_clipboard_store, now_unix_ms, save_clipboard_store,
+    toggle_favorite_item, write_image_to_store, ClipKind, ClipboardHistoryPayload, ClipboardItem,
+};
 use font_engine::FontEngine;
 use font_pack::FontPackStatus;
 use serde::{Deserialize, Serialize};
@@ -22,15 +29,17 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
 
-pub type TrayBadgeState = (bool, Option<String>, String, String);
+pub type TrayBadgeState = (bool, Option<String>, String, String, String);
 
 pub struct AppState {
     pub font: RwLock<Arc<FontEngine>>,
     pub recent: Mutex<Vec<EmojiItem>>,
+    pub clipboard_store: Mutex<ClipboardHistoryPayload>,
     pub skin_prefs: Mutex<HashMap<String, String>>,
     pub config: Mutex<AppConfig>,
     pub prev_hwnd: AtomicIsize,
     pub visible: AtomicBool,
+    pub active_view: Mutex<String>,
     pub programmatic_move: AtomicBool,
     pub font_busy: AtomicBool,
     pub update_busy: AtomicBool,
@@ -38,6 +47,7 @@ pub struct AppState {
     pub check_lock: Mutex<()>,
     pub tray_state: Mutex<Option<TrayBadgeState>>,
     pub active_hotkey: Mutex<Shortcut>,
+    pub active_clipboard_hotkey: Mutex<Shortcut>,
     pub hotkey_capturing: AtomicBool,
     pub hotkey_paused: AtomicBool,
     pub action_lock: Mutex<()>,
@@ -69,8 +79,20 @@ struct InitialData {
     hotkey: String,
     hotkey_warning: Option<String>,
     hotkey_notice: Option<hotkey::HotkeyNotice>,
+    clipboard_hotkey: String,
+    clipboard_hotkey_notice: Option<hotkey::HotkeyNotice>,
+    clipboard_paused: bool,
+    clipboard_history: Vec<ClipboardItem>,
+    clipboard_favorites: Vec<ClipboardItem>,
     selection_mode: String,
     is_visible: bool,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PickerShownPayload {
+    open_settings: bool,
+    view: String,
 }
 
 #[derive(Deserialize)]
@@ -122,6 +144,7 @@ fn build_initial_data(state: &AppState) -> InitialData {
         .cloned()
         .collect();
     let skin_prefs = state.skin_prefs.lock().unwrap().clone();
+    let clip_store = state.clipboard_store.lock().unwrap().clone();
     let config = {
         let mut cfg = state.config.lock().unwrap();
         sync_pending_restart(&mut cfg);
@@ -158,6 +181,13 @@ fn build_initial_data(state: &AppState) -> InitialData {
             .ok()
             .and_then(|p| hotkey::notice_for_hotkey(p.mods, p.code, &p.canonical)),
         hotkey: config.hotkey,
+        clipboard_hotkey_notice: hotkey::parse_loaded_hotkey(&config.clipboard_hotkey)
+            .ok()
+            .and_then(|p| hotkey::notice_for_hotkey(p.mods, p.code, &p.canonical)),
+        clipboard_hotkey: config.clipboard_hotkey,
+        clipboard_paused: config.clipboard_paused,
+        clipboard_history: clip_store.history,
+        clipboard_favorites: clip_store.favorites,
         selection_mode: normalize_selection_mode(&config.selection_mode).to_string(),
         is_visible: state.visible.load(Ordering::SeqCst),
     }
@@ -211,13 +241,22 @@ fn schedule_idle_memory_trim(app: &AppHandle, delay_ms: u64) {
 }
 
 pub fn show_picker_window(app: &AppHandle, restore_focus_from_shell: bool) {
-    show_picker_window_with_settings(app, restore_focus_from_shell, false);
+    show_picker_window_with_view(app, restore_focus_from_shell, false, "emoji");
 }
 
 pub fn show_picker_window_with_settings(
     app: &AppHandle,
     restore_focus_from_shell: bool,
     open_settings: bool,
+) {
+    show_picker_window_with_view(app, restore_focus_from_shell, open_settings, "emoji");
+}
+
+pub fn show_picker_window_with_view(
+    app: &AppHandle,
+    restore_focus_from_shell: bool,
+    open_settings: bool,
+    view: &str,
 ) {
     let Some(window) = app.get_webview_window("main") else {
         return;
@@ -275,12 +314,24 @@ pub fn show_picker_window_with_settings(
         win_native::force_foreground(target);
     }
 
+    let resolved_view = if view == "clipboard" {
+        "clipboard"
+    } else {
+        "emoji"
+    };
+    *state.active_view.lock().unwrap() = resolved_view.to_string();
     state.programmatic_move.store(true, Ordering::SeqCst);
     state.visible.store(true, Ordering::SeqCst);
     win_native::show_picker_noactivate(&window, x, y);
     state.programmatic_move.store(false, Ordering::SeqCst);
     set_escape_shortcut_active(app, true);
-    let _ = app.emit("picker-shown", open_settings);
+    let _ = app.emit(
+        "picker-shown",
+        PickerShownPayload {
+            open_settings,
+            view: resolved_view.to_string(),
+        },
+    );
     app_updater::maybe_check_updates_on_open(app);
 }
 
@@ -328,11 +379,26 @@ pub fn begin_hide_picker_window(app: &AppHandle) {
 }
 
 pub fn toggle_picker_window(app: &AppHandle, from_tray: bool) {
+    toggle_picker_for_view(app, from_tray, "emoji");
+}
+
+pub fn toggle_picker_for_view(app: &AppHandle, from_tray: bool, view: &str) {
     let state = app.state::<AppState>();
-    if state.visible.load(Ordering::SeqCst) {
-        begin_hide_picker_window(app);
+    let target_view = if view == "clipboard" {
+        "clipboard"
     } else {
-        show_picker_window(app, from_tray);
+        "emoji"
+    };
+    if state.visible.load(Ordering::SeqCst) {
+        let cur_view = state.active_view.lock().unwrap().clone();
+        if cur_view != target_view {
+            *state.active_view.lock().unwrap() = target_view.to_string();
+            let _ = app.emit("picker-switch-view", target_view);
+        } else {
+            begin_hide_picker_window(app);
+        }
+    } else {
+        show_picker_window_with_view(app, from_tray, false, target_view);
     }
 }
 
@@ -504,6 +570,7 @@ fn build_tray_menu(
     app: &AppHandle,
     update_version: Option<&str>,
     hotkey_label: &str,
+    clip_hotkey_label: &str,
 ) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     let mut builder = MenuBuilder::new(app);
     if let Some(ver) = update_version {
@@ -514,13 +581,22 @@ fn build_tray_menu(
     }
     let open_label = format!("Open MacMoji ({})", hotkey_label);
     let open_item = MenuItemBuilder::with_id("open", open_label).build(app)?;
+    let clip_label = format!("Open Clipboard ({})", clip_hotkey_label);
+    let clip_item = MenuItemBuilder::with_id("open_clipboard", clip_label).build(app)?;
     let theme_item =
         MenuItemBuilder::with_id("toggle_theme", "Toggle Dark / Light Mode").build(app)?;
     let reload_item = MenuItemBuilder::with_id("reload_font", "Reload Emoji Pack").build(app)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItemBuilder::with_id("quit", "Quit").build(app)?;
     builder
-        .items(&[&open_item, &theme_item, &reload_item, &sep, &quit_item])
+        .items(&[
+            &open_item,
+            &clip_item,
+            &theme_item,
+            &reload_item,
+            &sep,
+            &quit_item,
+        ])
         .build()
 }
 
@@ -551,15 +627,20 @@ pub(crate) fn sync_tray_update_indicator(app: &AppHandle) {
             (false, None)
         }
     };
-    let (app_icon, hotkey_label) = {
+    let (app_icon, hotkey_label, clip_hotkey_label) = {
         let cfg = st.config.lock().unwrap();
-        (cfg.app_icon.clone(), cfg.hotkey.clone())
+        (
+            cfg.app_icon.clone(),
+            cfg.hotkey.clone(),
+            cfg.clipboard_hotkey.clone(),
+        )
     };
     let desired: TrayBadgeState = (
         show_badge,
         latest_ver.clone(),
         app_icon.clone(),
         hotkey_label.clone(),
+        clip_hotkey_label.clone(),
     );
 
     {
@@ -585,7 +666,7 @@ pub(crate) fn sync_tray_update_indicator(app: &AppHandle) {
     } else {
         None
     };
-    if let Ok(menu) = build_tray_menu(app, menu_ver, &hotkey_label) {
+    if let Ok(menu) = build_tray_menu(app, menu_ver, &hotkey_label, &clip_hotkey_label) {
         let _ = tray.set_menu(Some(menu));
     }
 
@@ -704,7 +785,11 @@ fn set_selection_mode(state: State<'_, AppState>, mode: String) -> String {
 fn restore_hotkey_after_capture(app: &AppHandle, state: &AppState) {
     if state.hotkey_paused.swap(false, Ordering::SeqCst) {
         let cur = *state.active_hotkey.lock().unwrap();
+        let clip = *state.active_clipboard_hotkey.lock().unwrap();
         let _ = app.global_shortcut().register(cur);
+        if clip != cur {
+            let _ = app.global_shortcut().register(clip);
+        }
     }
     state.hotkey_capturing.store(false, Ordering::SeqCst);
     if state.visible.load(Ordering::SeqCst) {
@@ -720,7 +805,11 @@ fn begin_hotkey_capture(app: AppHandle, state: State<'_, AppState>) {
     state.hotkey_capturing.store(true, Ordering::SeqCst);
     if !state.hotkey_paused.swap(true, Ordering::SeqCst) {
         let cur = *state.active_hotkey.lock().unwrap();
+        let clip = *state.active_clipboard_hotkey.lock().unwrap();
         let _ = app.global_shortcut().unregister(cur);
+        if clip != cur {
+            let _ = app.global_shortcut().unregister(clip);
+        }
     }
     set_escape_shortcut_active(&app, false);
     if let Some(window) = app.get_webview_window("main") {
@@ -733,57 +822,108 @@ fn cancel_hotkey_capture(app: AppHandle, state: State<'_, AppState>) {
     restore_hotkey_after_capture(&app, &state);
 }
 
-#[tauri::command]
-fn update_hotkey(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    hotkey: String,
+fn update_hotkey_slot(
+    app: &AppHandle,
+    state: &AppState,
+    is_clipboard: bool,
+    raw_hotkey: String,
 ) -> Result<String, String> {
-    let parsed = match hotkey::parse_and_validate_hotkey(&hotkey) {
+    let (other_shortcut, other_label) = if is_clipboard {
+        (*state.active_hotkey.lock().unwrap(), "Global Hotkey")
+    } else {
+        (
+            *state.active_clipboard_hotkey.lock().unwrap(),
+            "Clipboard Hotkey",
+        )
+    };
+
+    let parsed = match hotkey::validate_hotkey_pair(&raw_hotkey, &other_shortcut, other_label) {
         Ok(p) => p,
         Err(msg) => {
-            restore_hotkey_after_capture(&app, &state);
+            restore_hotkey_after_capture(app, state);
             return Err(msg);
         }
     };
 
-    let old_shortcut = *state.active_hotkey.lock().unwrap();
-    let old_canonical = state.config.lock().unwrap().hotkey.clone();
+    let old_shortcut = if is_clipboard {
+        *state.active_clipboard_hotkey.lock().unwrap()
+    } else {
+        *state.active_hotkey.lock().unwrap()
+    };
+    let old_canonical = {
+        let cfg = state.config.lock().unwrap();
+        if is_clipboard {
+            cfg.clipboard_hotkey.clone()
+        } else {
+            cfg.hotkey.clone()
+        }
+    };
     let was_paused = state.hotkey_paused.load(Ordering::SeqCst);
 
     if parsed.shortcut == old_shortcut {
-        restore_hotkey_after_capture(&app, &state);
+        restore_hotkey_after_capture(app, state);
         if old_canonical != parsed.canonical {
             let mut cfg = state.config.lock().unwrap();
-            cfg.hotkey = parsed.canonical.clone();
+            if is_clipboard {
+                cfg.clipboard_hotkey = parsed.canonical.clone();
+            } else {
+                cfg.hotkey = parsed.canonical.clone();
+            }
             save_config(&cfg);
-            sync_tray_update_indicator(&app);
+            sync_tray_update_indicator(app);
         }
         return Ok(parsed.canonical);
     }
 
     if app.global_shortcut().register(parsed.shortcut).is_err() {
-        restore_hotkey_after_capture(&app, &state);
+        restore_hotkey_after_capture(app, state);
         return Err(format!(
             "{} is already in use by another app — kept {}.",
             parsed.canonical, old_canonical
         ));
     }
 
-    // Registration succeeded; drop pause flag first so restore does not re-register old_shortcut
-    state.hotkey_paused.store(false, Ordering::SeqCst);
     if !was_paused {
         let _ = app.global_shortcut().unregister(old_shortcut);
+    } else if state.hotkey_paused.swap(false, Ordering::SeqCst) {
+        // Restore the opposite slot without re-registering the replaced old_shortcut
+        let _ = app.global_shortcut().register(other_shortcut);
     }
-    *state.active_hotkey.lock().unwrap() = parsed.shortcut;
+    if is_clipboard {
+        *state.active_clipboard_hotkey.lock().unwrap() = parsed.shortcut;
+    } else {
+        *state.active_hotkey.lock().unwrap() = parsed.shortcut;
+    }
     {
         let mut cfg = state.config.lock().unwrap();
-        cfg.hotkey = parsed.canonical.clone();
+        if is_clipboard {
+            cfg.clipboard_hotkey = parsed.canonical.clone();
+        } else {
+            cfg.hotkey = parsed.canonical.clone();
+        }
         save_config(&cfg);
     }
-    sync_tray_update_indicator(&app);
-    restore_hotkey_after_capture(&app, &state);
+    sync_tray_update_indicator(app);
+    restore_hotkey_after_capture(app, state);
     Ok(parsed.canonical)
+}
+
+#[tauri::command]
+fn update_hotkey(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    hotkey: String,
+) -> Result<String, String> {
+    update_hotkey_slot(&app, &state, false, hotkey)
+}
+
+#[tauri::command]
+fn update_clipboard_hotkey(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    hotkey: String,
+) -> Result<String, String> {
+    update_hotkey_slot(&app, &state, true, hotkey)
 }
 
 #[tauri::command]
@@ -973,6 +1113,120 @@ fn select_emoji(
 }
 
 #[tauri::command]
+fn set_active_view(state: State<'_, AppState>, view: String) {
+    let normalized = if view == "clipboard" {
+        "clipboard"
+    } else {
+        "emoji"
+    };
+    *state.active_view.lock().unwrap() = normalized.to_string();
+}
+
+#[tauri::command]
+fn get_clipboard_history(state: State<'_, AppState>) -> ClipboardHistoryPayload {
+    state.clipboard_store.lock().unwrap().clone()
+}
+
+#[tauri::command]
+fn toggle_clipboard_favorite(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<ClipboardHistoryPayload, String> {
+    let (snapshot, orphaned) = {
+        let mut store = state.clipboard_store.lock().unwrap();
+        let Some((_fav, orphaned)) = toggle_favorite_item(&mut store, &id) else {
+            return Err("Clipboard item not found".to_string());
+        };
+        save_clipboard_store(&store);
+        (store.clone(), orphaned)
+    };
+    delete_asset_files(&orphaned);
+    let _ = app.emit("clipboard-history-changed", snapshot.clone());
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn clear_clipboard_history(app: AppHandle, state: State<'_, AppState>) -> ClipboardHistoryPayload {
+    let (snapshot, orphaned) = {
+        let mut store = state.clipboard_store.lock().unwrap();
+        let orphaned = clear_non_favorite_history(&mut store);
+        save_clipboard_store(&store);
+        (store.clone(), orphaned)
+    };
+    delete_asset_files(&orphaned);
+    let _ = app.emit("clipboard-history-changed", snapshot.clone());
+    snapshot
+}
+
+#[tauri::command]
+fn set_clipboard_paused(state: State<'_, AppState>, paused: bool) -> bool {
+    {
+        let mut cfg = state.config.lock().unwrap();
+        cfg.clipboard_paused = paused;
+        save_config(&cfg);
+    }
+    win_native::set_clipboard_watcher_paused(paused);
+    paused
+}
+
+#[tauri::command]
+fn paste_clipboard_item(app: AppHandle, state: State<'_, AppState>, id: String) {
+    enum ClipPastePayload {
+        Text(String),
+        Image(Vec<u8>),
+    }
+
+    let found = {
+        let store = state.clipboard_store.lock().unwrap();
+        store
+            .favorites
+            .iter()
+            .chain(store.history.iter())
+            .find(|i| i.id == id)
+            .cloned()
+    };
+    let Some(item) = found else {
+        return;
+    };
+
+    let payload = match item.kind {
+        ClipKind::Text | ClipKind::Link => match item.text {
+            Some(t) => ClipPastePayload::Text(t),
+            None => return,
+        },
+        ClipKind::Image => match item.image_file.as_deref().filter(|n| is_safe_asset_name(n)) {
+            Some(name) => match std::fs::read(clipboard_assets_dir().join(name)) {
+                Ok(bytes) => ClipPastePayload::Image(bytes),
+                Err(_) => return,
+            },
+            None => return,
+        },
+    };
+
+    let restore_clip = state.config.lock().unwrap().restore_clipboard;
+    let target_hwnd = state.prev_hwnd.load(Ordering::SeqCst);
+    let win = app.get_webview_window("main");
+    let handle = app.clone();
+
+    std::thread::spawn(move || {
+        let st = handle.state::<AppState>();
+        let _guard = st.action_lock.lock().unwrap();
+        let outcome = match payload {
+            ClipPastePayload::Text(t) => {
+                win_native::paste_clipboard_text_to_target(win, target_hwnd, t, restore_clip)
+            }
+            ClipPastePayload::Image(png) => {
+                win_native::paste_clipboard_image_to_target(win, target_hwnd, png, restore_clip)
+            }
+        };
+        if let win_native::PasteOutcome::Aborted(reason) = outcome {
+            let _ = handle.emit("paste-skipped", reason);
+        }
+    });
+}
+
+#[tauri::command]
 fn send_backspace(app: AppHandle, state: State<'_, AppState>) {
     let target_hwnd = state.prev_hwnd.load(Ordering::SeqCst);
     let win = app.get_webview_window("main");
@@ -1022,13 +1276,48 @@ pub fn run() {
         }
     };
 
+    let clip_hk_raw = initial_cfg.clipboard_hotkey.clone();
+    let mut initial_clip_hotkey = match hotkey::parse_loaded_hotkey(&clip_hk_raw) {
+        Ok(parsed) => {
+            if initial_cfg.clipboard_hotkey != parsed.canonical {
+                initial_cfg.clipboard_hotkey = parsed.canonical.clone();
+                save_config(&initial_cfg);
+            }
+            parsed
+        }
+        Err(_) => {
+            let fallback = hotkey::default_clipboard_hotkey_parsed();
+            initial_cfg.clipboard_hotkey = fallback.canonical.clone();
+            save_config(&initial_cfg);
+            fallback
+        }
+    };
+
+    if initial_clip_hotkey.shortcut == initial_hotkey.shortcut {
+        let alt_combo = if initial_hotkey.canonical == "Ctrl+Shift+V" {
+            "Alt+Shift+V"
+        } else {
+            "Ctrl+Shift+V"
+        };
+        if let Ok(resolved) = hotkey::parse_and_validate_hotkey(alt_combo) {
+            initial_clip_hotkey = resolved;
+            initial_cfg.clipboard_hotkey = initial_clip_hotkey.canonical.clone();
+            save_config(&initial_cfg);
+        }
+    }
+
+    let initial_clipboard_paused = initial_cfg.clipboard_paused;
+    let initial_clip_store = load_clipboard_store();
+
     let app_state = AppState {
         font: RwLock::new(font_engine),
         recent: Mutex::new(initial_recent),
+        clipboard_store: Mutex::new(initial_clip_store),
         skin_prefs: Mutex::new(load_skin_prefs()),
         config: Mutex::new(initial_cfg),
         prev_hwnd: AtomicIsize::new(0),
         visible: AtomicBool::new(false),
+        active_view: Mutex::new("emoji".to_string()),
         programmatic_move: AtomicBool::new(false),
         font_busy: AtomicBool::new(false),
         update_busy: AtomicBool::new(false),
@@ -1036,6 +1325,7 @@ pub fn run() {
         check_lock: Mutex::new(()),
         tray_state: Mutex::new(None),
         active_hotkey: Mutex::new(initial_hotkey.shortcut),
+        active_clipboard_hotkey: Mutex::new(initial_clip_hotkey.shortcut),
         hotkey_capturing: AtomicBool::new(false),
         hotkey_paused: AtomicBool::new(false),
         action_lock: Mutex::new(()),
@@ -1092,6 +1382,26 @@ pub fn run() {
                     .unwrap()
             }
         })
+        .register_uri_scheme_protocol("clipboard", |_ctx, request| {
+            let raw_name = request.uri().path().trim_start_matches('/').to_string();
+            if is_safe_asset_name(&raw_name) {
+                let path = clipboard_assets_dir().join(&raw_name);
+                if let Ok(bytes) = std::fs::read(&path) {
+                    return tauri::http::Response::builder()
+                        .status(200)
+                        .header("Content-Type", "image/png")
+                        .header("Cache-Control", "public, max-age=31536000, immutable")
+                        .header("Access-Control-Allow-Origin", "*")
+                        .body(bytes)
+                        .unwrap();
+                }
+            }
+            tauri::http::Response::builder()
+                .status(404)
+                .header("Access-Control-Allow-Origin", "*")
+                .body(Vec::new())
+                .unwrap()
+        })
         .invoke_handler(tauri::generate_handler![
             get_initial_data,
             reload_font,
@@ -1117,18 +1427,25 @@ pub fn run() {
             begin_hotkey_capture,
             cancel_hotkey_capture,
             update_hotkey,
+            update_clipboard_hotkey,
             set_position_mode,
             set_startup_enabled,
             set_default_skin_tone,
             clear_recent,
             remove_recent_item,
             restore_recent_item,
+            set_active_view,
+            get_clipboard_history,
+            toggle_clipboard_favorite,
+            clear_clipboard_history,
+            set_clipboard_paused,
+            paste_clipboard_item,
             set_search_active,
             hide_picker,
             select_emoji,
             send_backspace,
         ])
-        .setup(|app| {
+        .setup(move |app| {
             if let Some(window) = app.get_webview_window("main") {
                 let state = app.state::<AppState>();
                 let cfg = state.config.lock().unwrap().clone();
@@ -1148,23 +1465,69 @@ pub fn run() {
                         if st.hotkey_capturing.load(Ordering::SeqCst) {
                             return;
                         }
-                        if *st.active_hotkey.lock().unwrap() == *shortcut {
-                            toggle_picker_window(&shortcut_handle, false);
+                        let main_sc = *st.active_hotkey.lock().unwrap();
+                        let clip_sc = *st.active_clipboard_hotkey.lock().unwrap();
+                        if shortcut == &main_sc {
+                            toggle_picker_for_view(&shortcut_handle, false, "emoji");
+                        } else if shortcut == &clip_sc {
+                            toggle_picker_for_view(&shortcut_handle, false, "clipboard");
                         } else if shortcut == &esc && st.visible.load(Ordering::SeqCst) {
                             let _ = shortcut_handle.emit("picker-escape", ());
                         }
                     })
                     .build(),
             )?;
-            let initial_shortcut = *app.state::<AppState>().active_hotkey.lock().unwrap();
+            let (initial_shortcut, initial_clip_sc) = {
+                let st = app.state::<AppState>();
+                let a = *st.active_hotkey.lock().unwrap();
+                let b = *st.active_clipboard_hotkey.lock().unwrap();
+                (a, b)
+            };
             let _ = app.global_shortcut().register(initial_shortcut);
+            if initial_clip_sc != initial_shortcut {
+                let _ = app.global_shortcut().register(initial_clip_sc);
+            }
 
-            let (initial_hotkey_str, saved_icon) = {
+            let clip_watch_handle = app.handle().clone();
+            win_native::start_clipboard_watcher(initial_clipboard_paused, move |captured| {
+                let now_ms = now_unix_ms();
+                let st = clip_watch_handle.state::<AppState>();
+                let result = {
+                    let mut store = st.clipboard_store.lock().unwrap();
+                    let orphaned = match captured {
+                        win_native::CapturedClipboard::Text(text, seq) => {
+                            add_text_entry(&mut store, &text, now_ms, seq as u64)
+                        }
+                        win_native::CapturedClipboard::Image(prepared, seq) => {
+                            write_image_to_store(&mut store, prepared, now_ms, seq as u64)
+                        }
+                    };
+                    orphaned.map(|files| {
+                        save_clipboard_store(&store);
+                        (store.clone(), files)
+                    })
+                };
+                if let Some((snapshot, orphaned)) = result {
+                    delete_asset_files(&orphaned);
+                    let _ = clip_watch_handle.emit("clipboard-history-changed", snapshot);
+                }
+            });
+
+            let (initial_hotkey_str, initial_clip_hotkey_str, saved_icon) = {
                 let state = app.state::<AppState>();
                 let cfg = state.config.lock().unwrap();
-                (cfg.hotkey.clone(), cfg.app_icon.clone())
+                (
+                    cfg.hotkey.clone(),
+                    cfg.clipboard_hotkey.clone(),
+                    cfg.app_icon.clone(),
+                )
             };
-            let tray_menu = build_tray_menu(app.handle(), None, &initial_hotkey_str)?;
+            let tray_menu = build_tray_menu(
+                app.handle(),
+                None,
+                &initial_hotkey_str,
+                &initial_clip_hotkey_str,
+            )?;
 
             let mut tray_builder = TrayIconBuilder::with_id("macmoji-tray")
                 .menu(&tray_menu)
@@ -1173,6 +1536,9 @@ pub fn run() {
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "open_update" => show_picker_window_with_settings(app, true, true),
                     "open" => show_picker_window(app, true),
+                    "open_clipboard" => {
+                        show_picker_window_with_view(app, true, false, "clipboard");
+                    }
                     "toggle_theme" => {
                         let state = app.state::<AppState>();
                         let (new_theme, win10_blur) = {

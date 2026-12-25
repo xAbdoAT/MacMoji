@@ -1,6 +1,7 @@
 use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut};
 
 pub const DEFAULT_HOTKEY: &str = "Alt+E";
+pub const DEFAULT_CLIPBOARD_HOTKEY: &str = "Alt+V";
 pub const RISKY_HOTKEY_WARNING: &str = "This may clash with shortcuts inside apps";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -263,6 +264,26 @@ pub fn default_hotkey_parsed() -> ParsedHotkey {
     parse_and_validate_hotkey(DEFAULT_HOTKEY).expect("default hotkey must be valid")
 }
 
+pub fn default_clipboard_hotkey_parsed() -> ParsedHotkey {
+    parse_and_validate_hotkey(DEFAULT_CLIPBOARD_HOTKEY)
+        .expect("default clipboard hotkey must be valid")
+}
+
+pub fn validate_hotkey_pair(
+    new_combo: &str,
+    other_shortcut: &Shortcut,
+    other_label: &str,
+) -> Result<ParsedHotkey, String> {
+    let parsed = parse_and_validate_hotkey(new_combo)?;
+    if parsed.shortcut == *other_shortcut {
+        return Err(format!(
+            "{} is already used for {}. Choose another.",
+            parsed.canonical, other_label
+        ));
+    }
+    Ok(parsed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -346,5 +367,18 @@ mod tests {
             let notice = notice_for_hotkey(parsed.mods, parsed.code, &parsed.canonical);
             assert!(notice.is_none());
         }
+    }
+
+    #[test]
+    fn rejects_identical_shortcut_across_hotkey_slots() {
+        let clip_def = default_clipboard_hotkey_parsed();
+        assert_eq!(clip_def.canonical, "Alt+V");
+
+        let main_def = default_hotkey_parsed();
+        let err = validate_hotkey_pair("Alt+V", &clip_def.shortcut, "Clipboard Hotkey");
+        assert!(err.is_err());
+
+        let ok = validate_hotkey_pair("Alt+V", &main_def.shortcut, "Global Hotkey");
+        assert!(ok.is_ok());
     }
 }

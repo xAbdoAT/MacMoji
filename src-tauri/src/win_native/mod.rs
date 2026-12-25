@@ -1,4 +1,6 @@
 #[cfg(target_os = "windows")]
+mod clip_watch;
+#[cfg(target_os = "windows")]
 mod clipboard;
 #[cfg(target_os = "windows")]
 mod focus;
@@ -10,9 +12,11 @@ mod notify;
 mod shell;
 
 #[cfg(target_os = "windows")]
+pub use clip_watch::{set_clipboard_watcher_paused, start_clipboard_watcher, CapturedClipboard};
+#[cfg(target_os = "windows")]
 pub use clipboard::{
-    copy_emoji_only_to_clipboard, flush_pending_clipboard_restore, paste_emoji_to_target,
-    send_backspace_to_target, PasteOutcome,
+    copy_emoji_only_to_clipboard, flush_pending_clipboard_restore, paste_clipboard_image_to_target,
+    paste_clipboard_text_to_target, paste_emoji_to_target, send_backspace_to_target, PasteOutcome,
 };
 #[cfg(target_os = "windows")]
 pub use focus::{
@@ -102,6 +106,32 @@ mod imp {
         _r: bool,
     ) -> PasteOutcome {
         PasteOutcome::Pasted
+    }
+    pub fn paste_clipboard_text_to_target(
+        _w: Option<WebviewWindow>,
+        _t: isize,
+        _text: String,
+        _r: bool,
+    ) -> PasteOutcome {
+        PasteOutcome::Pasted
+    }
+    pub fn paste_clipboard_image_to_target(
+        _w: Option<WebviewWindow>,
+        _t: isize,
+        _png: Vec<u8>,
+        _r: bool,
+    ) -> PasteOutcome {
+        PasteOutcome::Pasted
+    }
+    pub enum CapturedClipboard {
+        Text(String, u32),
+        Image(crate::clip_image::PreparedClipboardImage, u32),
+    }
+    pub fn set_clipboard_watcher_paused(_paused: bool) {}
+    pub fn start_clipboard_watcher<F>(_initially_paused: bool, _on_capture: F)
+    where
+        F: Fn(CapturedClipboard) + Send + Sync + 'static,
+    {
     }
     pub fn copy_emoji_only_to_clipboard(_e: String) -> PasteOutcome {
         PasteOutcome::Pasted
