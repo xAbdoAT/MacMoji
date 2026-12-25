@@ -732,8 +732,18 @@ mod tests {
     #[test]
     fn notifies_at_most_once_per_version_when_enabled() {
         assert!(should_notify_for_version(true, true, Some("1.0.4"), None));
-        assert!(!should_notify_for_version(true, true, Some("1.0.4"), Some("1.0.4")));
-        assert!(should_notify_for_version(true, true, Some("1.0.5"), Some("1.0.4")));
+        assert!(!should_notify_for_version(
+            true,
+            true,
+            Some("1.0.4"),
+            Some("1.0.4")
+        ));
+        assert!(should_notify_for_version(
+            true,
+            true,
+            Some("1.0.5"),
+            Some("1.0.4")
+        ));
         assert!(!should_notify_for_version(false, true, Some("1.0.5"), None));
         assert!(!should_notify_for_version(true, false, Some("1.0.4"), None));
     }

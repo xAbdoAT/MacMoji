@@ -504,7 +504,11 @@ fn build_tray_menu(
 }
 
 fn make_tray_icon_image(variant: &str, with_badge: bool) -> Option<tauri::image::Image<'static>> {
-    let png_bytes = if variant == "smoked" { SMOKED_PNG } else { PEARL_PNG };
+    let png_bytes = if variant == "smoked" {
+        SMOKED_PNG
+    } else {
+        PEARL_PNG
+    };
     let img = tauri::image::Image::from_bytes(png_bytes).ok()?;
     let w = img.width();
     let h = img.height();
@@ -547,7 +551,11 @@ pub(crate) fn sync_tray_update_indicator(app: &AppHandle) {
     };
     let _ = tray.set_tooltip(Some(tooltip));
 
-    let menu_ver = if show_badge { latest_ver.as_deref() } else { None };
+    let menu_ver = if show_badge {
+        latest_ver.as_deref()
+    } else {
+        None
+    };
     if let Ok(menu) = build_tray_menu(app, menu_ver) {
         let _ = tray.set_menu(Some(menu));
     }
