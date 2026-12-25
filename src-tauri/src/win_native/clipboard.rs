@@ -8,8 +8,8 @@ use std::time::Duration;
 use tauri::WebviewWindow;
 use windows_sys::Win32::Foundation::GlobalFree;
 use windows_sys::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardFormatNameW,
-    GetClipboardSequenceNumber, OpenClipboard, SetClipboardData,
+    CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData,
+    GetClipboardFormatNameW, GetClipboardSequenceNumber, OpenClipboard, SetClipboardData,
 };
 use windows_sys::Win32::System::Memory::{
     GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
@@ -325,7 +325,10 @@ mod tests {
         ];
         formats.sort_by_key(|&(prio, id)| (prio, id));
         let ordered: Vec<u32> = formats.into_iter().map(|(_, id)| id).collect();
-        assert_eq!(ordered, vec![CF_UNICODETEXT, 0xC101, 0xC100, CF_DIBV5, CF_DIB]);
+        assert_eq!(
+            ordered,
+            vec![CF_UNICODETEXT, 0xC101, 0xC100, CF_DIBV5, CF_DIB]
+        );
     }
 
     #[test]

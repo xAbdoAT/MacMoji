@@ -10,8 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
-const RELEASES_API_URL: &str =
-    "https://api.github.com/repos/xAbdoAT/MacMoji/releases/latest";
+const RELEASES_API_URL: &str = "https://api.github.com/repos/xAbdoAT/MacMoji/releases/latest";
 const AUTO_CHECK_INTERVAL_SECS: u64 = 6 * 3600;
 
 #[derive(Deserialize)]
@@ -145,7 +144,11 @@ fn pick_installer_asset(assets: &[GhAsset], kind: InstallKind) -> Option<&GhAsse
                 let n = a.name.to_ascii_lowercase();
                 n.ends_with(".msi") && n.contains("x64")
             })
-            .or_else(|| assets.iter().find(|a| a.name.to_ascii_lowercase().ends_with(".msi"))),
+            .or_else(|| {
+                assets
+                    .iter()
+                    .find(|a| a.name.to_ascii_lowercase().ends_with(".msi"))
+            }),
         InstallKind::Nsis => assets
             .iter()
             .find(|a| {
@@ -162,7 +165,10 @@ fn pick_installer_asset(assets: &[GhAsset], kind: InstallKind) -> Option<&GhAsse
 
 fn fetch_latest_app_release() -> Result<AppUpdateStatus, (bool, String)> {
     let client = reqwest::blocking::Client::builder()
-        .user_agent(format!("MacMoji/{} (https://github.com/xAbdoAT/MacMoji)", CURRENT_VERSION))
+        .user_agent(format!(
+            "MacMoji/{} (https://github.com/xAbdoAT/MacMoji)",
+            CURRENT_VERSION
+        ))
         .timeout(Duration::from_secs(15))
         .build()
         .map_err(|e| (false, format!("Network error: {}", e)))?;
@@ -177,7 +183,10 @@ fn fetch_latest_app_release() -> Result<AppUpdateStatus, (bool, String)> {
         return Err((true, "No releases published yet".to_string()));
     }
     if !resp.status().is_success() {
-        return Err((false, format!("GitHub API returned status {}", resp.status())));
+        return Err((
+            false,
+            format!("GitHub API returned status {}", resp.status()),
+        ));
     }
 
     let rel: GhRelease = resp
@@ -302,7 +311,14 @@ pub fn download_and_install(app: AppHandle) {
         return;
     }
     if !status.update_available {
-        emit_progress(&app, "error", 0.0, 0.0, 0.0, "MacMoji is already up to date");
+        emit_progress(
+            &app,
+            "error",
+            0.0,
+            0.0,
+            0.0,
+            "MacMoji is already up to date",
+        );
         return;
     }
 
@@ -335,11 +351,25 @@ pub fn download_and_install(app: AppHandle) {
     let mut resp = match client.get(&url).send() {
         Ok(r) if r.status().is_success() => r,
         Ok(r) => {
-            emit_progress(&app, "error", 0.0, 0.0, 0.0, format!("Download HTTP {}", r.status()));
+            emit_progress(
+                &app,
+                "error",
+                0.0,
+                0.0,
+                0.0,
+                format!("Download HTTP {}", r.status()),
+            );
             return;
         }
         Err(e) => {
-            emit_progress(&app, "error", 0.0, 0.0, 0.0, format!("Download error: {}", e));
+            emit_progress(
+                &app,
+                "error",
+                0.0,
+                0.0,
+                0.0,
+                format!("Download error: {}", e),
+            );
             return;
         }
     };
@@ -355,7 +385,14 @@ pub fn download_and_install(app: AppHandle) {
     let mut out = match File::create(&part_path) {
         Ok(f) => f,
         Err(e) => {
-            emit_progress(&app, "error", 0.0, 0.0, total_mb, format!("Write error: {}", e));
+            emit_progress(
+                &app,
+                "error",
+                0.0,
+                0.0,
+                total_mb,
+                format!("Write error: {}", e),
+            );
             return;
         }
     };
@@ -365,7 +402,14 @@ pub fn download_and_install(app: AppHandle) {
     let mut downloaded: u64 = 0;
     let mut last_emit = Instant::now();
 
-    emit_progress(&app, "downloading", 0.0, 0.0, total_mb, "Downloading update...");
+    emit_progress(
+        &app,
+        "downloading",
+        0.0,
+        0.0,
+        total_mb,
+        "Downloading update...",
+    );
 
     loop {
         match resp.read(&mut buf) {
@@ -373,7 +417,14 @@ pub fn download_and_install(app: AppHandle) {
             Ok(n) => {
                 if let Err(e) = out.write_all(&buf[..n]) {
                     let _ = fs::remove_file(&part_path);
-                    emit_progress(&app, "error", 0.0, 0.0, total_mb, format!("Write failed: {}", e));
+                    emit_progress(
+                        &app,
+                        "error",
+                        0.0,
+                        0.0,
+                        total_mb,
+                        format!("Write failed: {}", e),
+                    );
                     return;
                 }
                 hasher.update(&buf[..n]);
@@ -394,7 +445,14 @@ pub fn download_and_install(app: AppHandle) {
             }
             Err(e) => {
                 let _ = fs::remove_file(&part_path);
-                emit_progress(&app, "error", 0.0, 0.0, total_mb, format!("Stream error: {}", e));
+                emit_progress(
+                    &app,
+                    "error",
+                    0.0,
+                    0.0,
+                    total_mb,
+                    format!("Stream error: {}", e),
+                );
                 return;
             }
         }
@@ -408,7 +466,14 @@ pub fn download_and_install(app: AppHandle) {
         .map(|b| format!("{:02x}", b))
         .collect();
 
-    emit_progress(&app, "verifying", 95.0, total_mb, total_mb, "Verifying SHA-256...");
+    emit_progress(
+        &app,
+        "verifying",
+        95.0,
+        total_mb,
+        total_mb,
+        "Verifying SHA-256...",
+    );
     if !computed_sha.eq_ignore_ascii_case(&expected_sha) {
         let _ = fs::remove_file(&part_path);
         emit_progress(
@@ -424,11 +489,25 @@ pub fn download_and_install(app: AppHandle) {
 
     let _ = fs::remove_file(&final_path);
     if let Err(e) = fs::rename(&part_path, &final_path) {
-        emit_progress(&app, "error", 0.0, total_mb, total_mb, format!("Failed to prepare installer: {}", e));
+        emit_progress(
+            &app,
+            "error",
+            0.0,
+            total_mb,
+            total_mb,
+            format!("Failed to prepare installer: {}", e),
+        );
         return;
     }
 
-    emit_progress(&app, "installing", 100.0, total_mb, total_mb, "Installing update & restarting...");
+    emit_progress(
+        &app,
+        "installing",
+        100.0,
+        total_mb,
+        total_mb,
+        "Installing update & restarting...",
+    );
 
     if let Err(e) = launch_silent_updater_and_exit(&app, &final_path) {
         emit_progress(&app, "error", 0.0, total_mb, total_mb, e);

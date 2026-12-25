@@ -63,7 +63,9 @@ fn discover_font_path() -> Option<PathBuf> {
     if !crate::win_native::is_font_pending_reboot_delete()
         && crate::win_native::is_system_apple_font_active()
     {
-        candidates.push(PathBuf::from(r"C:\Windows\Fonts\AppleColorEmoji-Windows.ttf"));
+        candidates.push(PathBuf::from(
+            r"C:\Windows\Fonts\AppleColorEmoji-Windows.ttf",
+        ));
         candidates.push(PathBuf::from(r"C:\Windows\Fonts\AppleColorEmoji.ttf"));
     }
 
@@ -71,7 +73,8 @@ fn discover_font_path() -> Option<PathBuf> {
 }
 
 fn read_be_u16(b: &[u8], off: usize) -> Option<u16> {
-    b.get(off..off + 2).map(|s| u16::from_be_bytes([s[0], s[1]]))
+    b.get(off..off + 2)
+        .map(|s| u16::from_be_bytes([s[0], s[1]]))
 }
 
 fn read_be_u32(b: &[u8], off: usize) -> Option<u32> {
@@ -217,11 +220,7 @@ fn parse_gsub_ligatures(font: &[u8]) -> HashMap<Vec<u16>, u16> {
     map
 }
 
-fn resolve_system_emoji(
-    face: &Face<'_>,
-    ligatures: &HashMap<Vec<u16>, u16>,
-    seq: &str,
-) -> bool {
+fn resolve_system_emoji(face: &Face<'_>, ligatures: &HashMap<Vec<u16>, u16>, seq: &str) -> bool {
     let check_seq = |s: &str| -> bool {
         let mut gids = Vec::with_capacity(s.chars().count());
         let mut all_in_cmap = true;
@@ -322,11 +321,7 @@ fn find_png_strike<'a>(face: &'a Face<'a>, gid: u16) -> Option<&'a [u8]> {
     None
 }
 
-fn resolve_via_gsub(
-    face: &Face<'_>,
-    ligatures: &HashMap<Vec<u16>, u16>,
-    seq: &str,
-) -> Option<u16> {
+fn resolve_via_gsub(face: &Face<'_>, ligatures: &HashMap<Vec<u16>, u16>, seq: &str) -> Option<u16> {
     let mut gids = Vec::with_capacity(seq.chars().count());
     for ch in seq.chars() {
         let gid = face.glyph_index(ch)?.0;
@@ -405,10 +400,7 @@ fn insert_glyph_keys(map: &mut HashMap<String, u16>, seq: &str, gid: u16) {
 
 type PakIndex = (HashMap<String, u16>, HashMap<u16, (u64, u32)>);
 
-fn read_pak_index(
-    pak_path: &std::path::Path,
-    expected_font_len: u64,
-) -> Option<PakIndex> {
+fn read_pak_index(pak_path: &std::path::Path, expected_font_len: u64) -> Option<PakIndex> {
     let file = File::open(pak_path).ok()?;
     let mut r = BufReader::new(file);
     let mut magic = [0u8; 4];
@@ -521,11 +513,14 @@ impl FontEngine {
         let font_path = discover_font_path();
         let pak_path = data_dir().join("emoji_textures_64_v2.pak");
 
-        let parsed_catalog: CatalogFile = serde_json::from_str(EMBEDDED_CATALOG)
-            .unwrap_or(CatalogFile { categories: Vec::new() });
+        let parsed_catalog: CatalogFile =
+            serde_json::from_str(EMBEDDED_CATALOG).unwrap_or(CatalogFile {
+                categories: Vec::new(),
+            });
 
         let Some(ref fpath) = font_path else {
-            let (categories, system_keys) = load_windows_fallback_categories(parsed_catalog.categories);
+            let (categories, system_keys) =
+                load_windows_fallback_categories(parsed_catalog.categories);
             return Self {
                 font_path: None,
                 pak_path: None,

@@ -15,9 +15,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, DefWindowProcW, DispatchMessageW, GetClassNameW, GetCursorPos,
     GetForegroundWindow, GetMessageW, GetWindowLongPtrW, GetWindowThreadProcessId, IsWindow,
     IsWindowVisible, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    TranslateMessage, EVENT_SYSTEM_FOREGROUND, GWLP_WNDPROC, GWL_EXSTYLE, HWND_NOTOPMOST,
-    HWND_TOP, HWND_TOPMOST, MA_NOACTIVATE, MSG, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOW, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+    TranslateMessage, EVENT_SYSTEM_FOREGROUND, GWLP_WNDPROC, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOP,
+    HWND_TOPMOST, MA_NOACTIVATE, MSG, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_SHOWWINDOW, SW_HIDE, SW_SHOW, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
     WM_MOUSEACTIVATE, WNDPROC, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 use windows_version::OsVersion;
@@ -173,7 +173,11 @@ fn apply_ex_styles(hwnd: HWND, no_activate: bool, topmost: bool) {
         if desired_ex != cur_ex {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired_ex);
         }
-        let insert_after = if topmost { HWND_TOPMOST } else { HWND_NOTOPMOST };
+        let insert_after = if topmost {
+            HWND_TOPMOST
+        } else {
+            HWND_NOTOPMOST
+        };
         SetWindowPos(
             hwnd,
             insert_after,
@@ -394,7 +398,10 @@ pub fn ensure_target_focused_if_needed(window: Option<&WebviewWindow>, fallback_
     let was_activated = ALLOW_ACTIVATE.load(Ordering::SeqCst);
     let fg = unsafe { GetForegroundWindow() };
 
-    if was_activated || (picker_hwnd != 0 && (fg as isize) == picker_hwnd) || is_non_target_foreground(fg) {
+    if was_activated
+        || (picker_hwnd != 0 && (fg as isize) == picker_hwnd)
+        || is_non_target_foreground(fg)
+    {
         if was_activated {
             if let Some(w) = window {
                 set_search_activation(w, false);
@@ -437,11 +444,7 @@ pub fn calc_picker_position(win_w: i32, win_h: i32) -> Option<(i32, i32)> {
     }
 }
 
-pub fn calc_bottom_right_position(
-    win_w: i32,
-    win_h: i32,
-    edge_margin: i32,
-) -> Option<(i32, i32)> {
+pub fn calc_bottom_right_position(win_w: i32, win_h: i32, edge_margin: i32) -> Option<(i32, i32)> {
     unsafe {
         let mut pt: POINT = zeroed();
         let _ = GetCursorPos(&mut pt);

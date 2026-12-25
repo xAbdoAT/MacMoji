@@ -182,9 +182,7 @@ pub fn get_local_status(app: &AppHandle) -> FontPackStatus {
         crate::sync_pending_restart(&mut guard);
         guard.clone()
     };
-    let busy = state
-        .font_busy
-        .load(std::sync::atomic::Ordering::SeqCst);
+    let busy = state.font_busy.load(std::sync::atomic::Ordering::SeqCst);
 
     FontPackStatus {
         installed: has_hd || system_applied || FontEngine::local_font_path().is_file(),
@@ -284,7 +282,14 @@ pub fn run_install_pack(app: AppHandle) {
     }
     let _reset = BusyReset(&app);
 
-    emit_progress(&app, "fetching", 0.0, 0.0, 0.0, "Checking latest macOS emoji release...");
+    emit_progress(
+        &app,
+        "fetching",
+        0.0,
+        0.0,
+        0.0,
+        "Checking latest macOS emoji release...",
+    );
 
     let latest = match fetch_latest_release() {
         Ok(v) => v,
@@ -337,7 +342,14 @@ pub fn run_install_pack(app: AppHandle) {
             return;
         }
         Err(e) => {
-            emit_progress(&app, "error", 0.0, 0.0, 0.0, format!("Download error: {}", e));
+            emit_progress(
+                &app,
+                "error",
+                0.0,
+                0.0,
+                0.0,
+                format!("Download error: {}", e),
+            );
             return;
         }
     };
@@ -348,7 +360,14 @@ pub fn run_install_pack(app: AppHandle) {
     let mut out = match File::create(&part_path) {
         Ok(f) => f,
         Err(e) => {
-            emit_progress(&app, "error", 0.0, 0.0, total_mb, format!("Disk write error: {}", e));
+            emit_progress(
+                &app,
+                "error",
+                0.0,
+                0.0,
+                total_mb,
+                format!("Disk write error: {}", e),
+            );
             return;
         }
     };
@@ -373,7 +392,14 @@ pub fn run_install_pack(app: AppHandle) {
             Ok(n) => {
                 if let Err(e) = out.write_all(&buf[..n]) {
                     let _ = fs::remove_file(&part_path);
-                    emit_progress(&app, "error", 0.0, 0.0, total_mb, format!("Write failed: {}", e));
+                    emit_progress(
+                        &app,
+                        "error",
+                        0.0,
+                        0.0,
+                        total_mb,
+                        format!("Write failed: {}", e),
+                    );
                     return;
                 }
                 hasher.update(&buf[..n]);
@@ -394,7 +420,14 @@ pub fn run_install_pack(app: AppHandle) {
             }
             Err(e) => {
                 let _ = fs::remove_file(&part_path);
-                emit_progress(&app, "error", 0.0, 0.0, total_mb, format!("Stream interrupted: {}", e));
+                emit_progress(
+                    &app,
+                    "error",
+                    0.0,
+                    0.0,
+                    total_mb,
+                    format!("Stream interrupted: {}", e),
+                );
                 return;
             }
         }
@@ -408,7 +441,14 @@ pub fn run_install_pack(app: AppHandle) {
         .map(|b| format!("{:02x}", b))
         .collect();
 
-    emit_progress(&app, "verifying", 90.0, total_mb, total_mb, "Verifying SHA-256...");
+    emit_progress(
+        &app,
+        "verifying",
+        90.0,
+        total_mb,
+        total_mb,
+        "Verifying SHA-256...",
+    );
     if !computed_sha.eq_ignore_ascii_case(&expected_sha) {
         let _ = fs::remove_file(&part_path);
         emit_progress(
@@ -424,7 +464,14 @@ pub fn run_install_pack(app: AppHandle) {
 
     let _ = fs::remove_file(&final_local);
     if let Err(e) = fs::rename(&part_path, &final_local) {
-        emit_progress(&app, "error", 0.0, total_mb, total_mb, format!("Failed to save font: {}", e));
+        emit_progress(
+            &app,
+            "error",
+            0.0,
+            total_mb,
+            total_mb,
+            format!("Failed to save font: {}", e),
+        );
         return;
     }
 
@@ -470,7 +517,10 @@ pub fn run_install_pack(app: AppHandle) {
 
     let _ = app.emit("font-reloaded", ());
     let msg = if sys_applied {
-        format!("Installed {} — restart Windows to apply system-wide", latest.tag)
+        format!(
+            "Installed {} — restart Windows to apply system-wide",
+            latest.tag
+        )
     } else {
         format!("Installed {} locally for MacMoji", latest.tag)
     };
@@ -487,7 +537,8 @@ pub fn run_uninstall_pack(app: AppHandle) -> Result<bool, String> {
     let _ = fs::remove_file(FontEngine::local_font_path());
     let _ = fs::remove_file(FontEngine::pak_cache_path());
 
-    let needs_restart = was_system || win_native::is_font_pending_reboot_delete() || sys_ttf.exists();
+    let needs_restart =
+        was_system || win_native::is_font_pending_reboot_delete() || sys_ttf.exists();
 
     let fresh = Arc::new(FontEngine::load());
     {

@@ -205,7 +205,12 @@ pub fn show_picker_window(app: &AppHandle, restore_focus_from_shell: bool) {
 
     let (pos_mode, last_x, last_y, win10_blur) = {
         let cfg = state.config.lock().unwrap();
-        (cfg.position_mode.clone(), cfg.last_x, cfg.last_y, cfg.win10_blur)
+        (
+            cfg.position_mode.clone(),
+            cfg.last_x,
+            cfg.last_y,
+            cfg.win10_blur,
+        )
     };
 
     let scale = window.scale_factor().unwrap_or(1.0);
@@ -713,7 +718,8 @@ pub fn run() {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Moved(pos) = event {
                 let st = window.app_handle().state::<AppState>();
-                if st.visible.load(Ordering::SeqCst) && !st.programmatic_move.load(Ordering::SeqCst) {
+                if st.visible.load(Ordering::SeqCst) && !st.programmatic_move.load(Ordering::SeqCst)
+                {
                     let mut cfg = st.config.lock().unwrap();
                     if cfg.position_mode == "smart" {
                         cfg.last_x = Some(pos.x);
@@ -736,7 +742,13 @@ pub fn run() {
                 .trim_end_matches(".png")
                 .to_lowercase();
 
-            let font = ctx.app_handle().state::<AppState>().font.read().unwrap().clone();
+            let font = ctx
+                .app_handle()
+                .state::<AppState>()
+                .font
+                .read()
+                .unwrap()
+                .clone();
             if let Some(png) = font.get_png_bytes(&key) {
                 tauri::http::Response::builder()
                     .status(200)
@@ -812,8 +824,7 @@ pub fn run() {
             )?;
             let _ = app.global_shortcut().register(alt_e);
 
-            let open_item =
-                MenuItemBuilder::with_id("open", "Open MacMoji (Alt+E)").build(app)?;
+            let open_item = MenuItemBuilder::with_id("open", "Open MacMoji (Alt+E)").build(app)?;
             let theme_item =
                 MenuItemBuilder::with_id("toggle_theme", "Toggle Dark / Light Mode").build(app)?;
             let reload_item =

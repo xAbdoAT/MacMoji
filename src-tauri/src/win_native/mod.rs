@@ -8,7 +8,9 @@ mod font_sys;
 mod shell;
 
 #[cfg(target_os = "windows")]
-pub use clipboard::{flush_pending_clipboard_restore, paste_emoji_to_target, send_backspace_to_target};
+pub use clipboard::{
+    flush_pending_clipboard_restore, paste_emoji_to_target, send_backspace_to_target,
+};
 #[cfg(target_os = "windows")]
 pub use focus::{
     apply_native_appearance, calc_bottom_right_position, calc_picker_position,
@@ -80,13 +82,7 @@ mod imp {
         0
     }
     pub fn apply_native_appearance(_window: &WebviewWindow, _is_light: bool, _win10_blur: bool) {}
-    pub fn paste_emoji_to_target(
-        _w: Option<WebviewWindow>,
-        _t: isize,
-        _e: String,
-        _r: bool,
-    ) {
-    }
+    pub fn paste_emoji_to_target(_w: Option<WebviewWindow>, _t: isize, _e: String, _r: bool) {}
     pub fn send_backspace_to_target(_w: Option<WebviewWindow>, _t: isize) {}
     pub fn is_startup_enabled() -> bool {
         false

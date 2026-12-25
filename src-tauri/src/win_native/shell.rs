@@ -197,8 +197,15 @@ fn inspect_uninstall_hive(root: HKEY, sam_extra: u32, exe_dir_norm: &str) -> Opt
         }
 
         let mut child: HKEY = std::ptr::null_mut();
-        if unsafe { RegOpenKeyExW(parent, name_buf.as_ptr(), 0, KEY_READ | sam_extra, &mut child) }
-            != ERROR_SUCCESS
+        if unsafe {
+            RegOpenKeyExW(
+                parent,
+                name_buf.as_ptr(),
+                0,
+                KEY_READ | sam_extra,
+                &mut child,
+            )
+        } != ERROR_SUCCESS
         {
             continue;
         }
@@ -210,10 +217,10 @@ fn inspect_uninstall_hive(root: HKEY, sam_extra: u32, exe_dir_norm: &str) -> Opt
             .unwrap_or(false)
         {
             let is_msi_entry = unsafe { reg_read_dword(child, "WindowsInstaller") } == Some(1);
-            let loc = unsafe { reg_read_sz(child, "InstallLocation") }
-                .map(|s| normalize_dir_str(&s));
-            let uninst = unsafe { reg_read_sz(child, "UninstallString") }
-                .map(|s| s.to_ascii_lowercase());
+            let loc =
+                unsafe { reg_read_sz(child, "InstallLocation") }.map(|s| normalize_dir_str(&s));
+            let uninst =
+                unsafe { reg_read_sz(child, "UninstallString") }.map(|s| s.to_ascii_lowercase());
             unsafe { RegCloseKey(child) };
 
             let matches_dir = loc.as_deref() == Some(exe_dir_norm)

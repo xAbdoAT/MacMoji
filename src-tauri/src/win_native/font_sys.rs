@@ -166,7 +166,10 @@ fn set_system_emoji_font_reg(value: &str) -> Result<(), String> {
     unsafe {
         let status = RegOpenKeyExW(HKEY_LOCAL_MACHINE, subkey.as_ptr(), 0, KEY_WRITE, &mut hkey);
         if status != ERROR_SUCCESS {
-            return Err(format!("Failed to open Fonts registry key (code {})", status));
+            return Err(format!(
+                "Failed to open Fonts registry key (code {})",
+                status
+            ));
         }
         let wr = RegSetValueExW(
             hkey,
@@ -178,7 +181,10 @@ fn set_system_emoji_font_reg(value: &str) -> Result<(), String> {
         );
         RegCloseKey(hkey);
         if wr != ERROR_SUCCESS {
-            return Err(format!("Failed to update Fonts registry value (code {})", wr));
+            return Err(format!(
+                "Failed to update Fonts registry value (code {})",
+                wr
+            ));
         }
     }
     Ok(())
@@ -290,8 +296,10 @@ fn clear_font_pending_reboot_delete() {
                 &mut byte_len,
             ) == ERROR_SUCCESS
             {
-                let raw_entries: Vec<String> =
-                    buf.split(|&c| c == 0).map(String::from_utf16_lossy).collect();
+                let raw_entries: Vec<String> = buf
+                    .split(|&c| c == 0)
+                    .map(String::from_utf16_lossy)
+                    .collect();
                 let mut filtered_wide: Vec<u16> = Vec::new();
                 let mut changed = false;
                 let mut i = 0usize;
@@ -358,7 +366,11 @@ pub fn perform_elevated_font_uninstall() -> Result<(), String> {
     }
     if dst.exists() && std::fs::remove_file(dst).is_err() {
         unsafe {
-            MoveFileExW(wide_dst.as_ptr(), std::ptr::null(), MOVEFILE_DELAY_UNTIL_REBOOT);
+            MoveFileExW(
+                wide_dst.as_ptr(),
+                std::ptr::null(),
+                MOVEFILE_DELAY_UNTIL_REBOOT,
+            );
         }
     }
     broadcast_font_change();
