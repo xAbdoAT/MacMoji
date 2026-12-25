@@ -271,7 +271,10 @@ mod tests {
             "Ctrl+Y",
             "Ctrl+S",
         ] {
-            assert!(parse_and_validate_hotkey(blocked).is_err(), "{blocked} should be rejected");
+            assert!(
+                parse_and_validate_hotkey(blocked).is_err(),
+                "{blocked} should be rejected"
+            );
         }
     }
 
