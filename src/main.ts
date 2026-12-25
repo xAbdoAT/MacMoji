@@ -3,9 +3,23 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { CATEGORY_ICONS, UI_ICONS } from "./icons.ts";
-import { DEFAULT_HOTKEY, formatHotkeyDisplay, hotkeyFromKeyEvent } from "./hotkey.ts";
+import {
+  DEFAULT_HOTKEY,
+  formatHotkeyDisplay,
+  getHotkeyNotice,
+  hotkeyFromKeyEvent,
+  type HotkeyNotice,
+} from "./hotkey.ts";
 import { renderReleaseNotesHtml } from "./markdown.ts";
+import {
+  findRecentIndex,
+  formatRecentUndoToastText,
+  RecentUndoStack,
+  removeRecentAt,
+  restoreRecentAt,
+} from "./recentUndo.ts";
 import { searchCatalog } from "./search.ts";
+import { resolveAppUpdateUiState } from "./updateStatus.ts";
 import type {
   AppUpdateProgress,
   AppUpdateStatus,
@@ -42,6 +56,7 @@ let autoCheckUpdates = true;
 let notifyOnUpdate = true;
 let activeHotkey = DEFAULT_HOTKEY;
 let hotkeyWarning: string | null = null;
+let hotkeyTransientError: string | null = null;
 let selectionMode: "paste" | "copy-only" = "paste";
 let updateBusy = false;
 let settingsOpen = false;
@@ -50,6 +65,10 @@ let hotkeySubmitting = false;
 let hotkeyBlurArmed = false;
 let hotkeyArmTimer: number | null = null;
 let ignoreScrollUntil = 0;
+
+const recentUndoStack = new RecentUndoStack();
+let recentIpcChain: Promise<void> = Promise.resolve();
+let recentSyncPending = 0;
 
 let renderedButtons: HTMLButtonElement[] = [];
 let focusedIndex = -1;
@@ -190,6 +209,28 @@ function getDisplayEmoji(item: EmojiItem): string {
   return item.e;
 }
 
+function clearToastEl() {
+  if (toastTimer !== null) {
+    window.clearTimeout(toastTimer);
+    toastTimer = null;
+  }
+  toastEl.classList.remove("show", "interactive");
+}
+
+function enqueueRecentIpc<T>(task: () => Promise<T>): Promise<T | null> {
+  recentSyncPending++;
+  const run = recentIpcChain.then(task);
+  recentIpcChain = run.then(
+    () => undefined,
+    () => undefined
+  );
+  return run
+    .catch(() => null)
+    .finally(() => {
+      recentSyncPending = Math.max(0, recentSyncPending - 1);
+    });
+}
+
 function showToast(msg: string) {
   toastEl.classList.remove("interactive");
   toastEl.textContent = msg;
@@ -200,27 +241,58 @@ function showToast(msg: string) {
   }, 1500);
 }
 
-function showUndoToast(msg: string, onUndo: () => void) {
-  toastEl.innerHTML = "";
-  toastEl.classList.add("interactive");
-  const label = document.createElement("span");
+async function handleUndoRecentRemoval() {
+  const entry = recentUndoStack.pop();
+  if (!entry) return;
+
+  recent = restoreRecentAt(recent, entry);
+  refreshRecentSection();
+
+  if (recentUndoStack.length > 0) {
+    renderRecentUndoToast(
+      formatRecentUndoToastText("restored", entry.shown, recentUndoStack.length)
+    );
+  } else {
+    showToast(formatRecentUndoToastText("restored", entry.shown, 0));
+  }
+
+  const authoritative = await enqueueRecentIpc(() =>
+    invoke<EmojiItem[]>("restore_recent_item", {
+      item: entry.item,
+      index: entry.index,
+    })
+  );
+  if (authoritative && recentSyncPending === 0 && recentUndoStack.length === 0) {
+    recent = authoritative;
+    refreshRecentSection();
+  }
+}
+
+function renderRecentUndoToast(msg: string) {
+  let label = toastEl.querySelector<HTMLSpanElement>(".toast-undo-label");
+  let btn = toastEl.querySelector<HTMLButtonElement>(".toast-undo-btn");
+  if (!toastEl.classList.contains("interactive") || !label || !btn) {
+    toastEl.innerHTML = "";
+    toastEl.classList.add("interactive");
+    label = document.createElement("span");
+    label.className = "toast-undo-label";
+    btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "toast-undo-btn";
+    btn.textContent = "Undo";
+    btn.onclick = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      void handleUndoRecentRemoval();
+    };
+    toastEl.appendChild(label);
+    toastEl.appendChild(btn);
+  }
   label.textContent = msg;
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.className = "toast-undo-btn";
-  btn.textContent = "Undo";
-  btn.onclick = (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (toastTimer !== null) window.clearTimeout(toastTimer);
-    toastEl.classList.remove("show", "interactive");
-    onUndo();
-  };
-  toastEl.appendChild(label);
-  toastEl.appendChild(btn);
   toastEl.classList.add("show");
   if (toastTimer !== null) window.clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => {
+    recentUndoStack.clear();
     toastEl.classList.remove("show", "interactive");
   }, 4200);
 }
@@ -244,7 +316,12 @@ function syncSettingsControls() {
   }
   hotkeyRecordBtn.classList.toggle("recording", hotkeyRecording);
   hotkeyResetBtn.classList.toggle("hidden", activeHotkey === DEFAULT_HOTKEY || hotkeyRecording);
-  posHotkeySub.textContent = `Where MacMoji opens on ${formatHotkeyDisplay(activeHotkey)}`;
+  posHotkeySub.textContent = "Opens on ";
+  const hkSpan = document.createElement("span");
+  hkSpan.className = "hotkey-inline";
+  hkSpan.textContent = formatHotkeyDisplay(activeHotkey);
+  posHotkeySub.appendChild(hkSpan);
+  syncHotkeyNotice();
 
   selectionModeSeg.querySelectorAll<HTMLButtonElement>(".seg-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.mode === selectionMode);
@@ -349,45 +426,50 @@ async function refreshPackStatus(checkRemote: boolean) {
 }
 
 function renderAppUpdateStatus(st: AppUpdateStatus) {
-  updateBusy = st.busy;
+  const ui = resolveAppUpdateUiState(st, updateBusy, notifyOnUpdate);
+  updateBusy = ui.busy;
   appUpdateTitle.textContent = `MacMoji v${st.currentVersion || appVersion}`;
-  updateDot.classList.toggle("hidden", !(st.updateAvailable && notifyOnUpdate));
+  updateDot.classList.toggle("hidden", !ui.showDot);
 
-  if (st.busy) {
+  if (ui.busy) {
     appCheckBtn.classList.add("hidden");
     appInstallBtn.classList.add("hidden");
     appUpdateProgressWrap.classList.remove("hidden");
-  } else {
-    appUpdateProgressWrap.classList.add("hidden");
-    appCheckBtn.classList.remove("hidden");
-    appCheckBtn.disabled = false;
-    appCheckBtn.textContent = "Check";
-
     if (st.updateAvailable && st.latestVersion) {
-      appInstallBtn.classList.remove("hidden");
-      appInstallBtn.textContent = st.assetSizeMb
-        ? `Update (${st.assetSizeMb} MB)`
-        : `Update to v${st.latestVersion}`;
       appUpdateSub.textContent = `v${st.latestVersion} available`;
-      if (st.releaseNotes) {
-        appUpdateNotes.innerHTML = renderReleaseNotesHtml(st.releaseNotes);
-        appUpdateNotesWrap.classList.remove("hidden");
-      } else {
-        appUpdateNotes.innerHTML = "";
-        appUpdateNotesWrap.classList.add("hidden");
-      }
+    }
+    return;
+  }
+
+  appUpdateProgressWrap.classList.add("hidden");
+  appCheckBtn.classList.toggle("hidden", !ui.showCheckBtn);
+  appCheckBtn.disabled = false;
+  appCheckBtn.textContent = "Check";
+
+  if (ui.showInstallBtn && st.latestVersion) {
+    appInstallBtn.classList.remove("hidden");
+    appInstallBtn.textContent = st.assetSizeMb
+      ? `Update (${st.assetSizeMb} MB)`
+      : `Update to v${st.latestVersion}`;
+    appUpdateSub.textContent = `v${st.latestVersion} available`;
+    if (st.releaseNotes) {
+      appUpdateNotes.innerHTML = renderReleaseNotesHtml(st.releaseNotes);
+      appUpdateNotesWrap.classList.remove("hidden");
     } else {
-      appInstallBtn.classList.add("hidden");
+      appUpdateNotes.innerHTML = "";
       appUpdateNotesWrap.classList.add("hidden");
-      if (st.error) {
-        appUpdateSub.textContent = st.error;
-      } else if (st.checked) {
-        appUpdateSub.textContent = "Up to date";
-      } else {
-        appUpdateSub.textContent = autoCheckUpdates
-          ? "Checks automatically in background"
-          : "Manual update check";
-      }
+    }
+  } else {
+    appInstallBtn.classList.add("hidden");
+    appUpdateNotesWrap.classList.add("hidden");
+    if (st.error) {
+      appUpdateSub.textContent = st.error;
+    } else if (st.checked) {
+      appUpdateSub.textContent = "Up to date";
+    } else {
+      appUpdateSub.textContent = autoCheckUpdates
+        ? "Checks automatically in background"
+        : "Manual update check";
     }
   }
 }
@@ -408,10 +490,14 @@ async function refreshAppUpdateStatus(force: boolean) {
 
 function setSettingsOpen(open: boolean) {
   if (!open && hotkeyRecording) {
-    stopHotkeyCapture(true);
+    void stopHotkeyCapture(true);
   }
   if (open) {
-    setHotkeyError(hotkeyWarning);
+    hotkeyTransientError = null;
+    if (recentUndoStack.length > 0) {
+      recentUndoStack.clear();
+      clearToastEl();
+    }
   }
   settingsOpen = open;
   hideSkinPopover();
@@ -433,6 +519,7 @@ function renderSkinSwatches() {
     btn.title = names[idx];
     btn.appendChild(createEmojiVisual(glyph, true));
     btn.onclick = async () => {
+      recentUndoStack.clear();
       defaultSkinTone = idx;
       const res = await invoke<SelectResponse>("set_default_skin_tone", { tone: idx }).catch(
         () => null
@@ -779,6 +866,10 @@ function hideSkinPopover() {
 }
 
 async function pickEmoji(item: EmojiItem, saveSkin: boolean) {
+  if (recentUndoStack.length > 0) {
+    recentUndoStack.clear();
+    clearToastEl();
+  }
   try {
     const res = await invoke<SelectResponse>("select_emoji", {
       payload: {
@@ -811,6 +902,10 @@ let openEpoch = 0;
 let lastEscMs = 0;
 
 function resetToBrowseStartState() {
+  if (recentUndoStack.length > 0) {
+    recentUndoStack.clear();
+    clearToastEl();
+  }
   if (settingsOpen) {
     setSettingsOpen(false);
   } else {
@@ -930,29 +1025,29 @@ scrollArea.addEventListener("contextmenu", async (ev) => {
     hideSkinPopover();
     const base = btn.dataset.base || item.base || item.e;
     const cur = btn.dataset.shown || item.e;
-    const prevIdx = recent.findIndex(
-      (r) =>
-        (r.base || r.e).replace(/\uFE0F/g, "") === base.replace(/\uFE0F/g, "") || r.e === cur
-    );
+    const prevIdx = findRecentIndex(recent, base, cur);
     if (prevIdx < 0) return;
+
     const removedSnapshot = recent[prevIdx];
-    const updated = await invoke<EmojiItem[]>("remove_recent_item", {
-      base,
-      emoji: cur,
-    }).catch(() => null);
-    if (!updated) return;
-    recent = updated;
-    refreshRecentSection();
-    showUndoToast(`Removed ${cur} from Frequently Used`, async () => {
-      const restored = await invoke<EmojiItem[]>("restore_recent_item", {
-        item: removedSnapshot,
-        index: prevIdx,
-      }).catch(() => null);
-      if (restored) {
-        recent = restored;
-        refreshRecentSection();
-      }
+    recent = removeRecentAt(recent, prevIdx);
+    const stackSize = recentUndoStack.push({
+      item: removedSnapshot,
+      index: prevIdx,
+      shown: cur,
     });
+    refreshRecentSection();
+    renderRecentUndoToast(formatRecentUndoToastText("removed", cur, stackSize));
+
+    const authoritative = await enqueueRecentIpc(() =>
+      invoke<EmojiItem[]>("remove_recent_item", {
+        base,
+        emoji: cur,
+      })
+    );
+    if (authoritative && recentSyncPending === 0 && recentUndoStack.length === 0) {
+      recent = authoritative;
+      refreshRecentSection();
+    }
     return;
   }
 
@@ -1065,14 +1160,32 @@ glassSeg.querySelectorAll<HTMLButtonElement>(".seg-btn").forEach((btn) => {
   };
 });
 
-function setHotkeyError(message: string | null) {
-  if (message) {
-    hotkeyErrorEl.textContent = message;
+function setHotkeyNotice(notice: HotkeyNotice | null) {
+  if (notice) {
+    hotkeyErrorEl.textContent = notice.message;
+    hotkeyErrorEl.classList.toggle("is-warning", notice.level === "warning");
     hotkeyErrorEl.classList.remove("hidden");
   } else {
     hotkeyErrorEl.textContent = "";
+    hotkeyErrorEl.classList.remove("is-warning");
     hotkeyErrorEl.classList.add("hidden");
   }
+}
+
+function syncHotkeyNotice() {
+  if (hotkeyRecording) {
+    setHotkeyNotice(null);
+    return;
+  }
+  if (hotkeyTransientError) {
+    setHotkeyNotice({ level: "error", message: hotkeyTransientError });
+    return;
+  }
+  if (hotkeyWarning) {
+    setHotkeyNotice({ level: "error", message: hotkeyWarning });
+    return;
+  }
+  setHotkeyNotice(getHotkeyNotice(activeHotkey));
 }
 
 async function stopHotkeyCapture(restorePreviousOnBackend: boolean) {
@@ -1115,7 +1228,7 @@ async function handleHotkeyCaptureKeydown(e: KeyboardEvent) {
   }
 
   if (parsed.status === "invalid") {
-    setHotkeyError(parsed.error);
+    hotkeyTransientError = parsed.error;
     await stopHotkeyCapture(true);
     return;
   }
@@ -1130,13 +1243,13 @@ async function handleHotkeyCaptureKeydown(e: KeyboardEvent) {
     const saved = await invoke<string>("update_hotkey", { hotkey: parsed.combo });
     activeHotkey = saved;
     hotkeyWarning = null;
-    setHotkeyError(null);
+    hotkeyTransientError = null;
     hotkeyRecording = false;
     window.removeEventListener("keydown", handleHotkeyCaptureKeydown, true);
     syncSettingsControls();
     showToast(`Shortcut: ${formatHotkeyDisplay(saved)}`);
   } catch (err) {
-    setHotkeyError(typeof err === "string" ? err : String(err));
+    hotkeyTransientError = typeof err === "string" ? err : String(err);
     hotkeyRecording = false;
     window.removeEventListener("keydown", handleHotkeyCaptureKeydown, true);
     syncSettingsControls();
@@ -1151,7 +1264,7 @@ hotkeyRecordBtn.onclick = async (e) => {
     await stopHotkeyCapture(true);
     return;
   }
-  setHotkeyError(null);
+  hotkeyTransientError = null;
   hotkeyRecording = true;
   hotkeyBlurArmed = false;
   hotkeyRecordBtn.textContent = "Press shortcut...";
@@ -1195,7 +1308,7 @@ document.addEventListener("pointerdown", (e) => {
 });
 
 hotkeyResetBtn.onclick = async () => {
-  setHotkeyError(null);
+  hotkeyTransientError = null;
   if (hotkeyRecording) {
     await stopHotkeyCapture(false);
   }
@@ -1206,7 +1319,7 @@ hotkeyResetBtn.onclick = async () => {
     syncSettingsControls();
     showToast(`Shortcut reset to ${formatHotkeyDisplay(saved)}`);
   } catch (err) {
-    setHotkeyError(typeof err === "string" ? err : String(err));
+    hotkeyTransientError = typeof err === "string" ? err : String(err);
     syncSettingsControls();
   }
 };
@@ -1309,6 +1422,8 @@ appInstallBtn.onclick = () => {
 };
 
 clearRecentBtn.onclick = async () => {
+  recentUndoStack.clear();
+  clearToastEl();
   recent = await invoke<EmojiItem[]>("clear_recent").catch(() => []);
   refreshRecentSection();
   showToast("Frequently Used Cleared");
@@ -1543,7 +1658,7 @@ async function init() {
   await listen<AppUpdateStatus>("app-update-available", (event) => {
     renderAppUpdateStatus(event.payload);
     const ver = event.payload.latestVersion;
-    if (notifyOnUpdate && ver && lastToastedUpdateVersion !== ver) {
+    if (!updateBusy && notifyOnUpdate && ver && lastToastedUpdateVersion !== ver) {
       lastToastedUpdateVersion = ver;
       showToast(`MacMoji v${ver} available`);
     }
@@ -1559,6 +1674,8 @@ async function init() {
       return;
     }
     updateBusy = true;
+    appCheckBtn.classList.add("hidden");
+    appInstallBtn.classList.add("hidden");
     appUpdateProgressWrap.classList.remove("hidden");
     appUpdateProgressFill.style.width = `${Math.max(3, Math.min(100, p.percent)).toFixed(1)}%`;
     appUpdateProgressPct.textContent = `${Math.round(p.percent)}%`;

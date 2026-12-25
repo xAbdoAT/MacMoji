@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { DEFAULT_HOTKEY, formatHotkeyDisplay, hotkeyFromKeyEvent } from "../src/hotkey.ts";
+import {
+  DEFAULT_HOTKEY,
+  formatHotkeyDisplay,
+  getHotkeyNotice,
+  hotkeyFromKeyEvent,
+  RISKY_HOTKEY_WARNING,
+} from "../src/hotkey.ts";
 
 describe("hotkey capture validation", () => {
   it("builds normalized shortcut strings and display labels", () => {
@@ -14,7 +20,12 @@ describe("hotkey capture validation", () => {
       shiftKey: false,
       metaKey: false,
     });
-    assert.deepEqual(altE, { status: "valid", combo: "Alt+E", display: "Alt + E" });
+    assert.deepEqual(altE, {
+      status: "valid",
+      combo: "Alt+E",
+      display: "Alt + E",
+      warning: RISKY_HOTKEY_WARNING,
+    });
 
     const ctrlShiftSpace = hotkeyFromKeyEvent({
       code: "Space",
@@ -28,6 +39,26 @@ describe("hotkey capture validation", () => {
       combo: "Ctrl+Shift+Space",
       display: "Ctrl + Shift + Space",
     });
+  });
+
+  it("warns on non-reserved single-modifier combos while allowing save", () => {
+    for (const [code, mods] of [
+      ["KeyQ", { ctrlKey: false, altKey: true, shiftKey: false, metaKey: false }],
+      ["KeyE", { ctrlKey: true, altKey: false, shiftKey: false, metaKey: false }],
+    ] as const) {
+      const res = hotkeyFromKeyEvent({ code, ...mods });
+      assert.equal(res.status, "valid");
+      if (res.status === "valid") {
+        assert.equal(res.warning, RISKY_HOTKEY_WARNING);
+        assert.deepEqual(getHotkeyNotice(res.combo), {
+          level: "warning",
+          message: RISKY_HOTKEY_WARNING,
+        });
+      }
+    }
+
+    assert.equal(getHotkeyNotice("Ctrl+Shift+C"), null);
+    assert.equal(getHotkeyNotice("Ctrl+Alt+E"), null);
   });
 
   it("handles cancel and modifier-only pending state", () => {

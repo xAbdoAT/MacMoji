@@ -1,6 +1,7 @@
 use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut};
 
 pub const DEFAULT_HOTKEY: &str = "Alt+E";
+pub const RISKY_HOTKEY_WARNING: &str = "This may clash with shortcuts inside apps";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedHotkey {
@@ -8,6 +9,13 @@ pub struct ParsedHotkey {
     pub canonical: String,
     pub mods: Modifiers,
     pub code: Code,
+}
+
+#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HotkeyNotice {
+    pub level: &'static str,
+    pub message: String,
 }
 
 fn parse_key_token(token: &str) -> Option<(Code, &'static str)> {
@@ -209,6 +217,36 @@ pub fn is_reserved_hotkey(mods: Modifiers, code: Code) -> bool {
     mods == (Modifiers::CONTROL | Modifiers::ALT) && code == Code::Delete
 }
 
+fn modifier_count(mods: Modifiers) -> u8 {
+    u8::from(mods.contains(Modifiers::CONTROL))
+        + u8::from(mods.contains(Modifiers::ALT))
+        + u8::from(mods.contains(Modifiers::SHIFT))
+        + u8::from(mods.contains(Modifiers::META))
+}
+
+pub fn is_risky_hotkey(mods: Modifiers, code: Code) -> bool {
+    modifier_count(mods) == 1 && !is_reserved_hotkey(mods, code)
+}
+
+pub fn notice_for_hotkey(mods: Modifiers, code: Code, canonical: &str) -> Option<HotkeyNotice> {
+    if is_reserved_hotkey(mods, code) {
+        Some(HotkeyNotice {
+            level: "error",
+            message: format!(
+                "{} conflicts with a standard system or editing shortcut — consider choosing another.",
+                canonical
+            ),
+        })
+    } else if is_risky_hotkey(mods, code) {
+        Some(HotkeyNotice {
+            level: "warning",
+            message: RISKY_HOTKEY_WARNING.to_string(),
+        })
+    } else {
+        None
+    }
+}
+
 /// Parses and rejects reserved OS/editing combos when binding a new shortcut in Settings.
 pub fn parse_and_validate_hotkey(raw: &str) -> Result<ParsedHotkey, String> {
     let parsed = parse_loaded_hotkey(raw)?;
@@ -283,5 +321,30 @@ mod tests {
         let legacy = parse_loaded_hotkey("Ctrl+C").unwrap();
         assert_eq!(legacy.canonical, "Ctrl+C");
         assert!(is_reserved_hotkey(legacy.mods, legacy.code));
+        assert!(!is_risky_hotkey(legacy.mods, legacy.code));
+        let notice = notice_for_hotkey(legacy.mods, legacy.code, &legacy.canonical);
+        assert_eq!(notice.map(|n| n.level), Some("error"));
+    }
+
+    #[test]
+    fn flags_single_modifier_non_reserved_combos_as_risky() {
+        let expected = HotkeyNotice {
+            level: "warning",
+            message: RISKY_HOTKEY_WARNING.to_string(),
+        };
+        for combo in ["Alt+Q", "Ctrl+E", "Alt+E"] {
+            let parsed = parse_and_validate_hotkey(combo).unwrap();
+            assert!(!is_reserved_hotkey(parsed.mods, parsed.code));
+            assert!(is_risky_hotkey(parsed.mods, parsed.code));
+            let notice = notice_for_hotkey(parsed.mods, parsed.code, &parsed.canonical);
+            assert_eq!(notice.as_ref(), Some(&expected));
+        }
+
+        for multi in ["Ctrl+Shift+C", "Ctrl+Alt+E", "Alt+Shift+E"] {
+            let parsed = parse_and_validate_hotkey(multi).unwrap();
+            assert!(!is_risky_hotkey(parsed.mods, parsed.code));
+            let notice = notice_for_hotkey(parsed.mods, parsed.code, &parsed.canonical);
+            assert!(notice.is_none());
+        }
     }
 }

@@ -958,6 +958,16 @@ body.light .settings-inline-error {
   color: #c62828;
 }
 
+.settings-inline-error.is-warning {
+  background: rgba(255, 214, 10, 0.12);
+  color: #ffd60a;
+}
+
+body.light .settings-inline-error.is-warning {
+  background: rgba(255, 159, 10, 0.13);
+  color: #9a6700;
+}
+
 .settings-row-text {
   display: flex;
   flex-direction: column;
@@ -972,7 +982,12 @@ body.light .settings-inline-error {
 
 .settings-row-sub {
   font-size: 11px;
+  line-height: 1.35;
   color: var(--text-secondary);
+}
+
+.hotkey-inline {
+  white-space: nowrap;
 }
 
 /* macOS Segmented Control */

@@ -68,6 +68,7 @@ struct InitialData {
     notify_on_update: bool,
     hotkey: String,
     hotkey_warning: Option<String>,
+    hotkey_notice: Option<hotkey::HotkeyNotice>,
     selection_mode: String,
     is_visible: bool,
 }
@@ -150,13 +151,12 @@ fn build_initial_data(state: &AppState) -> InitialData {
         notify_on_update: config.notify_on_update,
         hotkey_warning: hotkey::parse_loaded_hotkey(&config.hotkey)
             .ok()
-            .filter(|p| hotkey::is_reserved_hotkey(p.mods, p.code))
-            .map(|p| {
-                format!(
-                    "{} conflicts with a standard system or editing shortcut — consider choosing another.",
-                    p.canonical
-                )
-            }),
+            .and_then(|p| hotkey::notice_for_hotkey(p.mods, p.code, &p.canonical))
+            .filter(|n| n.level == "error")
+            .map(|n| n.message),
+        hotkey_notice: hotkey::parse_loaded_hotkey(&config.hotkey)
+            .ok()
+            .and_then(|p| hotkey::notice_for_hotkey(p.mods, p.code, &p.canonical)),
         hotkey: config.hotkey,
         selection_mode: normalize_selection_mode(&config.selection_mode).to_string(),
         is_visible: state.visible.load(Ordering::SeqCst),

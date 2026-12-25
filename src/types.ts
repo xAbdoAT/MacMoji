@@ -34,6 +34,7 @@ export interface InitialData {
   notifyOnUpdate: boolean;
   hotkey: string;
   hotkeyWarning?: string | null;
+  hotkeyNotice?: { level: "error" | "warning"; message: string } | null;
   selectionMode: "paste" | "copy-only";
   isVisible?: boolean;
 }

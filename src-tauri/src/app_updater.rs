@@ -12,6 +12,14 @@ use tauri::{AppHandle, Emitter, Manager};
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const RELEASES_API_URL: &str = "https://api.github.com/repos/xAbdoAT/MacMoji/releases/latest";
 pub const AUTO_CHECK_INTERVAL_SECS: u64 = 3600;
+pub const OPEN_CHECK_INTERVAL_SECS: u64 = 6 * 3600;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CheckMode {
+    ManualForce,
+    BackgroundPeriodic,
+    BackgroundOnOpen,
+}
 
 #[derive(Deserialize)]
 struct GhAsset {
@@ -237,6 +245,23 @@ fn is_check_stale(last_check: u64, already_checked: bool, now: u64) -> bool {
     !already_checked || now.saturating_sub(last_check) >= AUTO_CHECK_INTERVAL_SECS
 }
 
+fn is_open_check_due(last_success: u64, now: u64) -> bool {
+    last_success == 0 || now.saturating_sub(last_success) > OPEN_CHECK_INTERVAL_SECS
+}
+
+fn apply_background_check_error(
+    mut prev: AppUpdateStatus,
+    not_found: bool,
+    busy: bool,
+) -> AppUpdateStatus {
+    prev.error = None;
+    prev.busy = busy;
+    if not_found {
+        prev.checked = true;
+    }
+    prev
+}
+
 fn should_notify_for_version(
     notify_enabled: bool,
     update_available: bool,
@@ -248,36 +273,49 @@ fn should_notify_for_version(
         && matches!(latest_version, Some(ver) if !ver.is_empty() && last_notified != Some(ver))
 }
 
-fn refresh_update_status(app: &AppHandle, force: bool, allow_os_toast: bool) -> AppUpdateStatus {
+fn refresh_update_status(
+    app: &AppHandle,
+    mode: CheckMode,
+    allow_os_toast: bool,
+) -> AppUpdateStatus {
     let st = app.state::<AppState>();
-    if !force {
+    if mode != CheckMode::ManualForce {
         let (auto_enabled, last_check, already_checked) = {
             let cfg = st.config.lock().unwrap();
             let cached = st.app_update.lock().unwrap().checked;
             (cfg.auto_check_updates, cfg.last_update_check, cached)
         };
-        if !auto_enabled || !is_check_stale(last_check, already_checked, now_unix_secs()) {
+        let now = now_unix_secs();
+        let due = match mode {
+            CheckMode::ManualForce => true,
+            CheckMode::BackgroundPeriodic => is_check_stale(last_check, already_checked, now),
+            CheckMode::BackgroundOnOpen => is_open_check_due(last_check, now),
+        };
+        if !auto_enabled || !due {
             return get_cached_status(app);
         }
     }
 
     let next_status = match fetch_latest_app_release() {
-        Ok(s) => {
+        Ok(mut s) => {
+            s.busy = st.update_busy.load(std::sync::atomic::Ordering::SeqCst);
             let mut cfg = st.config.lock().unwrap();
             cfg.last_update_check = now_unix_secs();
             save_config(&cfg);
             s
         }
         Err((not_found, msg)) => {
-            let prev = st.app_update.lock().unwrap().clone();
-            if !force && prev.update_available {
-                prev
-            } else {
+            let busy = st.update_busy.load(std::sync::atomic::Ordering::SeqCst);
+            if mode == CheckMode::ManualForce {
                 AppUpdateStatus {
                     checked: true,
-                    error: if force || !not_found { Some(msg) } else { None },
+                    error: Some(msg),
+                    busy,
                     ..Default::default()
                 }
+            } else {
+                let prev = st.app_update.lock().unwrap().clone();
+                apply_background_check_error(prev, not_found, busy)
             }
         }
     };
@@ -322,11 +360,12 @@ fn refresh_update_status(app: &AppHandle, force: bool, allow_os_toast: bool) -> 
     next_status
 }
 
-pub fn check_for_updates(app: &AppHandle, force: bool) -> AppUpdateStatus {
+fn run_check_with_lock(app: &AppHandle, mode: CheckMode) -> AppUpdateStatus {
     let st = app.state::<AppState>();
     if st.update_busy.load(std::sync::atomic::Ordering::SeqCst) {
         return get_cached_status(app);
     }
+    let force = mode == CheckMode::ManualForce;
     let _check_guard = if force {
         match st.check_lock.lock() {
             Ok(g) => g,
@@ -338,7 +377,16 @@ pub fn check_for_updates(app: &AppHandle, force: bool) -> AppUpdateStatus {
         return get_cached_status(app);
     };
 
-    refresh_update_status(app, force, !force)
+    refresh_update_status(app, mode, !force)
+}
+
+pub fn check_for_updates(app: &AppHandle, force: bool) -> AppUpdateStatus {
+    let mode = if force {
+        CheckMode::ManualForce
+    } else {
+        CheckMode::BackgroundPeriodic
+    };
+    run_check_with_lock(app, mode)
 }
 
 pub fn maybe_check_updates_on_open(app: &AppHandle) {
@@ -350,11 +398,10 @@ pub fn maybe_check_updates_on_open(app: &AppHandle) {
         let cfg = st.config.lock().unwrap();
         (cfg.auto_check_updates, cfg.last_update_check)
     };
-    let already_checked = st.app_update.lock().unwrap().checked;
-    if auto_enabled && is_check_stale(last_check, already_checked, now_unix_secs()) {
+    if auto_enabled && is_open_check_due(last_check, now_unix_secs()) {
         let handle = app.clone();
         std::thread::spawn(move || {
-            let _ = check_for_updates(&handle, false);
+            let _ = run_check_with_lock(&handle, CheckMode::BackgroundOnOpen);
         });
     }
 }
@@ -380,7 +427,7 @@ pub fn download_and_install(app: AppHandle) {
     let _reset = BusyReset(&app);
 
     // Refresh release metadata directly while holding update_busy so cached status never installs an older release
-    let mut status = refresh_update_status(&app, true, false);
+    let mut status = refresh_update_status(&app, CheckMode::ManualForce, false);
     status.busy = true;
     if let Some(err) = &status.error {
         emit_progress(&app, "error", 0.0, 0.0, 0.0, err);
@@ -727,6 +774,43 @@ mod tests {
         assert!(!is_check_stale(base, true, base + 3599));
         assert!(is_check_stale(base, true, base + 3600));
         assert!(is_check_stale(base, true, base + 7200));
+    }
+
+    #[test]
+    fn open_check_throttles_until_over_six_hours_since_last_success() {
+        let base = 1_700_000_000;
+        assert!(is_open_check_due(0, base));
+        assert!(!is_open_check_due(base, base + 3600));
+        assert!(!is_open_check_due(base, base + OPEN_CHECK_INTERVAL_SECS));
+        assert!(is_open_check_due(base, base + OPEN_CHECK_INTERVAL_SECS + 1));
+        assert!(!is_open_check_due(base + 120, base));
+    }
+
+    #[test]
+    fn background_errors_stay_silent_and_preserve_prior_state() {
+        let prior = AppUpdateStatus {
+            update_available: true,
+            latest_version: Some("1.0.8".into()),
+            checked: true,
+            error: Some("Stale manual error".into()),
+            ..Default::default()
+        };
+        let preserved = apply_background_check_error(prior, false, true);
+        assert!(preserved.update_available);
+        assert_eq!(preserved.latest_version.as_deref(), Some("1.0.8"));
+        assert!(preserved.checked);
+        assert_eq!(preserved.error, None);
+        assert!(preserved.busy);
+
+        let empty = AppUpdateStatus::default();
+        let never_checked = apply_background_check_error(empty.clone(), false, false);
+        assert!(!never_checked.checked);
+        assert_eq!(never_checked.error, None);
+        assert!(!never_checked.update_available);
+
+        let not_found = apply_background_check_error(empty, true, false);
+        assert!(not_found.checked);
+        assert_eq!(not_found.error, None);
     }
 
     #[test]
