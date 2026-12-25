@@ -33,7 +33,7 @@
 
 <br />
 
-<img src="docs/preview.gif" alt="MacMoji pasting emojis into a focused browser input without stealing focus" width="760" />
+<video src="https://github.com/user-attachments/assets/b30625b2-39e2-4a1f-a394-e44442761331" controls width="100%"></video>
 
 </div>
 
