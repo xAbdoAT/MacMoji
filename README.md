@@ -68,9 +68,9 @@ Windows' default picker (`Win + .`) steals window focus when clicked, closes sea
 
 | Action | Input |
 | :--- | :--- |
-| Toggle picker | <kbd>Alt</kbd> + <kbd>E</kbd> or tray icon click |
-| Paste emoji | <kbd>Click</kbd> or <kbd>Enter</kbd> |
-| Skin-tone menu | <kbd>Right-click</kbd> or <kbd>Shift</kbd> + <kbd>Enter</kbd> |
+| Toggle picker | Customizable shortcut (default <kbd>Alt</kbd> + <kbd>E</kbd>) or tray icon click |
+| Paste / Copy emoji | <kbd>Click</kbd> or <kbd>Enter</kbd> |
+| Skin-tone menu / Remove recent | <kbd>Right-click</kbd> (or <kbd>Shift</kbd> + <kbd>Enter</kbd> on main grid; right-click removes item in *Frequently Used*) |
 | Backspace in target app | <kbd>⌫</kbd> button or <kbd>Backspace</kbd> (with empty search) |
 | Search by name or `:shortcode:` | Click the search bar and type |
 | Navigate grid | <kbd>Arrow</kbd> keys |
@@ -110,15 +110,15 @@ Windows' default picker (`Win + .`) steals window focus when clicked, closes sea
   - [x] Indexed `64px` PNG strike streaming (`emoji_textures_64_v2.pak`)
   - [x] Dynamic `seguiemj.ttf` (`cmap` / `GSUB`) filtering for clean Windows fallback
   - [x] Global default skin tone and per-emoji right-click persistence
-  - [ ] Single-item removal from *Frequently Used* via right-click
+  - [x] Single-item removal from *Frequently Used* via right-click (with Undo)
   - [ ] Kaomoji and quick symbols tab (text faces, punctuation, math, arrows)
 - Windows Integration & Focus
   - [x] Non-activating picker window (`WS_EX_NOACTIVATE` + `MA_NOACTIVATE`)
   - [x] Active-window pasting with clipboard restore and `⌫` backspace
   - [x] Silent system-tray launch (`--startup`) with WebView2 idle memory trim
   - [x] DPI-aware positioning (*Corner*, *Cursor*, *Remember Last*)
-  - [ ] Customizable global hotkey (rebind `Alt + E`)
-  - [ ] Explicit selection modes (*Paste & Restore*, *Copy Only*, *Paste & Keep*)
+  - [x] Customizable global hotkey (rebind `Alt + E` live in Settings)
+  - [x] Selection modes (*Paste* with clipboard restore, or *Copy Only*)
   - [ ] Optional auto-close after single paste toggle
 - macOS Emoji Pack Manager
   - [x] Automatic latest release discovery and SHA-256 verification (`samuelngs/apple-emoji-ttf`)

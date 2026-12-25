@@ -32,6 +32,8 @@ export interface InitialData {
   appVersion: string;
   autoCheckUpdates: boolean;
   notifyOnUpdate: boolean;
+  hotkey: string;
+  selectionMode: "paste" | "copy-only";
   isVisible?: boolean;
 }
 

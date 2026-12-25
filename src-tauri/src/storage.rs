@@ -59,6 +59,10 @@ pub struct AppConfig {
     pub last_update_check: u64,
     #[serde(default)]
     pub last_notified_version: Option<String>,
+    #[serde(default = "default_hotkey")]
+    pub hotkey: String,
+    #[serde(default = "default_selection_mode")]
+    pub selection_mode: String, // "paste" | "copy-only"
     #[serde(default = "default_position_mode")]
     pub position_mode: String, // "smart" | "bottom-right" | "cursor"
     #[serde(default)]
@@ -83,6 +87,14 @@ fn default_position_mode() -> String {
     "bottom-right".to_string()
 }
 
+fn default_hotkey() -> String {
+    "Alt+E".to_string()
+}
+
+fn default_selection_mode() -> String {
+    "paste".to_string()
+}
+
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
@@ -102,6 +114,8 @@ impl Default for AppConfig {
             notify_on_update: true,
             last_update_check: 0,
             last_notified_version: None,
+            hotkey: default_hotkey(),
+            selection_mode: default_selection_mode(),
             position_mode: default_position_mode(),
             last_x: None,
             last_y: None,
@@ -201,6 +215,47 @@ pub fn save_config(cfg: &AppConfig) {
     write_json("config.json", cfg);
 }
 
+pub fn normalize_selection_mode(raw: &str) -> &'static str {
+    if raw == "copy-only" {
+        "copy-only"
+    } else {
+        "paste"
+    }
+}
+
+pub fn emoji_base_key(base_opt: Option<&str>, emoji: &str) -> String {
+    base_opt
+        .filter(|s| !s.is_empty())
+        .unwrap_or(emoji)
+        .replace('\u{FE0F}', "")
+}
+
+pub fn remove_recent_item_from_list(
+    recent: &mut Vec<EmojiItem>,
+    base: &str,
+    emoji: &str,
+) -> Option<EmojiItem> {
+    let target_base = emoji_base_key(Some(base).filter(|s| !s.is_empty()), emoji);
+    let idx = recent.iter().position(|r| {
+        let r_base = emoji_base_key(r.base.as_deref(), &r.e);
+        r_base == target_base || r.e == emoji
+    })?;
+    Some(recent.remove(idx))
+}
+
+pub fn restore_recent_item_in_list(recent: &mut Vec<EmojiItem>, item: EmojiItem, index: usize) {
+    let target_base = emoji_base_key(item.base.as_deref(), &item.e);
+    recent.retain(|r| {
+        let r_base = emoji_base_key(r.base.as_deref(), &r.e);
+        r_base != target_base && r.e != item.e
+    });
+    let pos = index.min(recent.len());
+    recent.insert(pos, item);
+    if recent.len() > 36 {
+        recent.truncate(36);
+    }
+}
+
 fn dedupe_recent_items(raw: Vec<EmojiItem>) -> Vec<EmojiItem> {
     let mut seen_bases: HashSet<String> = HashSet::new();
     let mut deduped = Vec::with_capacity(raw.len());
@@ -234,6 +289,8 @@ mod tests {
         assert_eq!(cfg.position_mode, "bottom-right");
         assert!(cfg.auto_check_updates);
         assert!(cfg.notify_on_update);
+        assert_eq!(cfg.hotkey, "Alt+E");
+        assert_eq!(cfg.selection_mode, "paste");
     }
 
     #[test]
@@ -243,6 +300,8 @@ mod tests {
         assert_eq!(cfg.app_icon, "pearl");
         assert!(cfg.restore_clipboard);
         assert_eq!(cfg.position_mode, "bottom-right");
+        assert_eq!(cfg.hotkey, "Alt+E");
+        assert_eq!(cfg.selection_mode, "paste");
         assert!(cfg.auto_check_updates);
         assert!(cfg.notify_on_update);
         assert_eq!(cfg.last_notified_version, None);
@@ -270,5 +329,32 @@ mod tests {
         assert_eq!(deduped[0].e, "👋🏽");
         assert_eq!(deduped[1].e, "❤️");
         assert_eq!(deduped[2].e, "🔥");
+    }
+
+    #[test]
+    fn removes_and_restores_single_recent_item_cleanly() {
+        let item = |e: &str, base: Option<&str>| EmojiItem {
+            e: e.to_string(),
+            base: base.map(str::to_string),
+            n: "emoji".to_string(),
+            s: "emoji".to_string(),
+            k: "emoji".to_string(),
+            v: Vec::new(),
+        };
+        let mut list = vec![
+            item("😀", Some("😀")),
+            item("👋🏽", Some("👋")),
+            item("🔥", Some("🔥")),
+        ];
+
+        let removed = remove_recent_item_from_list(&mut list, "👋", "👋🏽");
+        assert!(removed.is_some());
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].e, "😀");
+        assert_eq!(list[1].e, "🔥");
+
+        restore_recent_item_in_list(&mut list, removed.unwrap(), 1);
+        assert_eq!(list.len(), 3);
+        assert_eq!(list[1].e, "👋🏽");
     }
 }

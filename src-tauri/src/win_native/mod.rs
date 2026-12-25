@@ -11,7 +11,8 @@ mod shell;
 
 #[cfg(target_os = "windows")]
 pub use clipboard::{
-    flush_pending_clipboard_restore, paste_emoji_to_target, send_backspace_to_target, PasteOutcome,
+    copy_emoji_only_to_clipboard, flush_pending_clipboard_restore, paste_emoji_to_target,
+    send_backspace_to_target, PasteOutcome,
 };
 #[cfg(target_os = "windows")]
 pub use focus::{
@@ -100,6 +101,9 @@ mod imp {
         _e: String,
         _r: bool,
     ) -> PasteOutcome {
+        PasteOutcome::Pasted
+    }
+    pub fn copy_emoji_only_to_clipboard(_e: String) -> PasteOutcome {
         PasteOutcome::Pasted
     }
     pub fn send_backspace_to_target(_w: Option<WebviewWindow>, _t: isize) {}

@@ -1,6 +1,7 @@
 mod app_updater;
 mod font_engine;
 mod font_pack;
+mod hotkey;
 mod storage;
 mod win_native;
 
@@ -12,15 +13,16 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use storage::{
-    load_config, load_recent, load_skin_prefs, migrate_legacy_data_if_needed, save_config,
-    save_recent, save_skin_prefs, AppConfig, EmojiCategory, EmojiItem,
+    emoji_base_key, load_config, load_recent, load_skin_prefs, migrate_legacy_data_if_needed,
+    normalize_selection_mode, remove_recent_item_from_list, restore_recent_item_in_list,
+    save_config, save_recent, save_skin_prefs, AppConfig, EmojiCategory, EmojiItem,
 };
 use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State};
-use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
 
-pub type TrayBadgeState = (bool, Option<String>, String);
+pub type TrayBadgeState = (bool, Option<String>, String, String);
 
 pub struct AppState {
     pub font: RwLock<Arc<FontEngine>>,
@@ -35,6 +37,9 @@ pub struct AppState {
     pub app_update: Mutex<AppUpdateStatus>,
     pub check_lock: Mutex<()>,
     pub tray_state: Mutex<Option<TrayBadgeState>>,
+    pub active_hotkey: Mutex<Shortcut>,
+    pub hotkey_capturing: AtomicBool,
+    pub hotkey_paused: AtomicBool,
     pub action_lock: Mutex<()>,
 }
 
@@ -61,6 +66,8 @@ struct InitialData {
     app_version: String,
     auto_check_updates: bool,
     notify_on_update: bool,
+    hotkey: String,
+    selection_mode: String,
     is_visible: bool,
 }
 
@@ -140,6 +147,8 @@ fn build_initial_data(state: &AppState) -> InitialData {
         app_version: app_updater::CURRENT_VERSION.to_string(),
         auto_check_updates: config.auto_check_updates,
         notify_on_update: config.notify_on_update,
+        hotkey: config.hotkey,
+        selection_mode: normalize_selection_mode(&config.selection_mode).to_string(),
         is_visible: state.visible.load(Ordering::SeqCst),
     }
 }
@@ -484,6 +493,7 @@ fn draw_update_badge_dot(rgba: &mut [u8], width: u32, height: u32) {
 fn build_tray_menu(
     app: &AppHandle,
     update_version: Option<&str>,
+    hotkey_label: &str,
 ) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     let mut builder = MenuBuilder::new(app);
     if let Some(ver) = update_version {
@@ -492,7 +502,8 @@ fn build_tray_menu(
         let update_sep = PredefinedMenuItem::separator(app)?;
         builder = builder.items(&[&update_item, &update_sep]);
     }
-    let open_item = MenuItemBuilder::with_id("open", "Open MacMoji (Alt+E)").build(app)?;
+    let open_label = format!("Open MacMoji ({})", hotkey_label);
+    let open_item = MenuItemBuilder::with_id("open", open_label).build(app)?;
     let theme_item =
         MenuItemBuilder::with_id("toggle_theme", "Toggle Dark / Light Mode").build(app)?;
     let reload_item = MenuItemBuilder::with_id("reload_font", "Reload Emoji Pack").build(app)?;
@@ -530,8 +541,16 @@ pub(crate) fn sync_tray_update_indicator(app: &AppHandle) {
             (false, None)
         }
     };
-    let app_icon = st.config.lock().unwrap().app_icon.clone();
-    let desired: TrayBadgeState = (show_badge, latest_ver.clone(), app_icon.clone());
+    let (app_icon, hotkey_label) = {
+        let cfg = st.config.lock().unwrap();
+        (cfg.app_icon.clone(), cfg.hotkey.clone())
+    };
+    let desired: TrayBadgeState = (
+        show_badge,
+        latest_ver.clone(),
+        app_icon.clone(),
+        hotkey_label.clone(),
+    );
 
     {
         let mut guard = st.tray_state.lock().unwrap();
@@ -546,8 +565,8 @@ pub(crate) fn sync_tray_update_indicator(app: &AppHandle) {
     };
 
     let tooltip = match (&latest_ver, show_badge) {
-        (Some(ver), true) => format!("MacMoji (Alt+E) — Update v{} available", ver),
-        _ => "MacMoji (Alt+E)".to_string(),
+        (Some(ver), true) => format!("MacMoji ({}) — Update v{} available", hotkey_label, ver),
+        _ => format!("MacMoji ({})", hotkey_label),
     };
     let _ = tray.set_tooltip(Some(tooltip));
 
@@ -556,7 +575,7 @@ pub(crate) fn sync_tray_update_indicator(app: &AppHandle) {
     } else {
         None
     };
-    if let Ok(menu) = build_tray_menu(app, menu_ver) {
+    if let Ok(menu) = build_tray_menu(app, menu_ver, &hotkey_label) {
         let _ = tray.set_menu(Some(menu));
     }
 
@@ -664,6 +683,100 @@ fn set_restore_clipboard(state: State<'_, AppState>, enabled: bool) {
 }
 
 #[tauri::command]
+fn set_selection_mode(state: State<'_, AppState>, mode: String) -> String {
+    let normalized = normalize_selection_mode(&mode).to_string();
+    let mut cfg = state.config.lock().unwrap();
+    cfg.selection_mode = normalized.clone();
+    save_config(&cfg);
+    normalized
+}
+
+fn restore_hotkey_after_capture(app: &AppHandle, state: &AppState) {
+    if state.hotkey_paused.swap(false, Ordering::SeqCst) {
+        let cur = *state.active_hotkey.lock().unwrap();
+        let _ = app.global_shortcut().register(cur);
+    }
+    state.hotkey_capturing.store(false, Ordering::SeqCst);
+    if state.visible.load(Ordering::SeqCst) {
+        set_escape_shortcut_active(app, true);
+    }
+    if let Some(window) = app.get_webview_window("main") {
+        win_native::set_search_activation(&window, false);
+    }
+}
+
+#[tauri::command]
+fn begin_hotkey_capture(app: AppHandle, state: State<'_, AppState>) {
+    state.hotkey_capturing.store(true, Ordering::SeqCst);
+    if !state.hotkey_paused.swap(true, Ordering::SeqCst) {
+        let cur = *state.active_hotkey.lock().unwrap();
+        let _ = app.global_shortcut().unregister(cur);
+    }
+    set_escape_shortcut_active(&app, false);
+    if let Some(window) = app.get_webview_window("main") {
+        win_native::set_search_activation(&window, true);
+    }
+}
+
+#[tauri::command]
+fn cancel_hotkey_capture(app: AppHandle, state: State<'_, AppState>) {
+    restore_hotkey_after_capture(&app, &state);
+}
+
+#[tauri::command]
+fn update_hotkey(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    hotkey: String,
+) -> Result<String, String> {
+    let parsed = match hotkey::parse_and_validate_hotkey(&hotkey) {
+        Ok(p) => p,
+        Err(msg) => {
+            restore_hotkey_after_capture(&app, &state);
+            return Err(msg);
+        }
+    };
+
+    let old_shortcut = *state.active_hotkey.lock().unwrap();
+    let old_canonical = state.config.lock().unwrap().hotkey.clone();
+    let was_paused = state.hotkey_paused.load(Ordering::SeqCst);
+
+    if parsed.shortcut == old_shortcut {
+        restore_hotkey_after_capture(&app, &state);
+        if old_canonical != parsed.canonical {
+            let mut cfg = state.config.lock().unwrap();
+            cfg.hotkey = parsed.canonical.clone();
+            save_config(&cfg);
+            sync_tray_update_indicator(&app);
+        }
+        return Ok(parsed.canonical);
+    }
+
+    if app.global_shortcut().register(parsed.shortcut).is_err() {
+        restore_hotkey_after_capture(&app, &state);
+        return Err(format!(
+            "{} is already in use by another app — kept {}.",
+            parsed.canonical, old_canonical
+        ));
+    }
+
+    // Registration succeeded; drop pause flag first so restore does not re-register old_shortcut
+    state.hotkey_paused.store(false, Ordering::SeqCst);
+    if !was_paused {
+        let _ = app.global_shortcut().unregister(old_shortcut);
+    }
+    *state.active_hotkey.lock().unwrap() = parsed.shortcut;
+    {
+        let mut cfg = state.config.lock().unwrap();
+        cfg.hotkey = parsed.canonical.clone();
+        save_config(&cfg);
+    }
+    sync_tray_update_indicator(&app);
+    restore_hotkey_after_capture(&app, &state);
+    Ok(parsed.canonical)
+}
+
+#[tauri::command]
 fn set_position_mode(state: State<'_, AppState>, mode: String) {
     let mut cfg = state.config.lock().unwrap();
     cfg.position_mode = match mode.as_str() {
@@ -734,6 +847,23 @@ fn clear_recent(state: State<'_, AppState>) -> Vec<EmojiItem> {
 }
 
 #[tauri::command]
+fn remove_recent_item(state: State<'_, AppState>, base: String, emoji: String) -> Vec<EmojiItem> {
+    let mut rec = state.recent.lock().unwrap();
+    if remove_recent_item_from_list(&mut rec, &base, &emoji).is_some() {
+        save_recent(&rec);
+    }
+    rec.clone()
+}
+
+#[tauri::command]
+fn restore_recent_item(state: State<'_, AppState>, item: EmojiItem, index: usize) -> Vec<EmojiItem> {
+    let mut rec = state.recent.lock().unwrap();
+    restore_recent_item_in_list(&mut rec, item, index);
+    save_recent(&rec);
+    rec.clone()
+}
+
+#[tauri::command]
 fn set_search_active(app: AppHandle, active: bool) {
     if let Some(window) = app.get_webview_window("main") {
         win_native::set_search_activation(&window, active);
@@ -763,7 +893,7 @@ fn select_emoji(
     } else {
         payload.base.clone()
     };
-    let base_norm = base_char.replace('\u{FE0F}', "");
+    let base_norm = emoji_base_key(Some(&base_char), &emoji_char);
 
     let updated_skin = {
         let mut prefs = state.skin_prefs.lock().unwrap();
@@ -777,12 +907,7 @@ fn select_emoji(
     let updated_recent = {
         let mut rec = state.recent.lock().unwrap();
         rec.retain(|r| {
-            let r_base = r
-                .base
-                .as_deref()
-                .filter(|s| !s.is_empty())
-                .unwrap_or(&r.e)
-                .replace('\u{FE0F}', "");
+            let r_base = emoji_base_key(r.base.as_deref(), &r.e);
             r_base != base_norm && r.e != emoji_char
         });
         rec.insert(
@@ -803,7 +928,13 @@ fn select_emoji(
         rec.clone()
     };
 
-    let restore_clip = state.config.lock().unwrap().restore_clipboard;
+    let (restore_clip, copy_only) = {
+        let cfg = state.config.lock().unwrap();
+        (
+            cfg.restore_clipboard,
+            normalize_selection_mode(&cfg.selection_mode) == "copy-only",
+        )
+    };
     let target_hwnd = state.prev_hwnd.load(Ordering::SeqCst);
     let win = app.get_webview_window("main");
     let handle = app.clone();
@@ -811,9 +942,12 @@ fn select_emoji(
     std::thread::spawn(move || {
         let st = handle.state::<AppState>();
         let _guard = st.action_lock.lock().unwrap();
-        if let win_native::PasteOutcome::Aborted(reason) =
+        let outcome = if copy_only {
+            win_native::copy_emoji_only_to_clipboard(emoji_char)
+        } else {
             win_native::paste_emoji_to_target(win, target_hwnd, emoji_char, restore_clip)
-        {
+        };
+        if let win_native::PasteOutcome::Aborted(reason) = outcome {
             let _ = handle.emit("paste-skipped", reason);
         }
     });
@@ -858,6 +992,22 @@ pub fn run() {
         win_native::ensure_startup_uses_flag();
     }
 
+    let initial_hotkey = match hotkey::parse_and_validate_hotkey(&initial_cfg.hotkey) {
+        Ok(parsed) => {
+            if initial_cfg.hotkey != parsed.canonical {
+                initial_cfg.hotkey = parsed.canonical.clone();
+                save_config(&initial_cfg);
+            }
+            parsed
+        }
+        Err(_) => {
+            let fallback = hotkey::default_hotkey_parsed();
+            initial_cfg.hotkey = fallback.canonical.clone();
+            save_config(&initial_cfg);
+            fallback
+        }
+    };
+
     let app_state = AppState {
         font: RwLock::new(font_engine),
         recent: Mutex::new(initial_recent),
@@ -871,6 +1021,9 @@ pub fn run() {
         app_update: Mutex::new(AppUpdateStatus::default()),
         check_lock: Mutex::new(()),
         tray_state: Mutex::new(None),
+        active_hotkey: Mutex::new(initial_hotkey.shortcut),
+        hotkey_capturing: AtomicBool::new(false),
+        hotkey_paused: AtomicBool::new(false),
         action_lock: Mutex::new(()),
     };
 
@@ -946,10 +1099,16 @@ pub fn run() {
             set_always_on_top,
             set_show_preview_bar,
             set_restore_clipboard,
+            set_selection_mode,
+            begin_hotkey_capture,
+            cancel_hotkey_capture,
+            update_hotkey,
             set_position_mode,
             set_startup_enabled,
             set_default_skin_tone,
             clear_recent,
+            remove_recent_item,
+            restore_recent_item,
             set_search_active,
             hide_picker,
             select_emoji,
@@ -963,7 +1122,6 @@ pub fn run() {
                 win_native::apply_native_appearance(&window, cfg.theme == "light", cfg.win10_blur);
             }
 
-            let alt_e = Shortcut::new(Some(Modifiers::ALT), Code::KeyE);
             let esc = escape_shortcut();
             let shortcut_handle = app.handle().clone();
             app.handle().plugin(
@@ -972,24 +1130,31 @@ pub fn run() {
                         if event.state != ShortcutState::Pressed {
                             return;
                         }
-                        if shortcut == &alt_e {
+                        let st = shortcut_handle.state::<AppState>();
+                        if st.hotkey_capturing.load(Ordering::SeqCst) {
+                            return;
+                        }
+                        if *st.active_hotkey.lock().unwrap() == *shortcut {
                             toggle_picker_window(&shortcut_handle, false);
-                        } else if shortcut == &esc {
-                            let st = shortcut_handle.state::<AppState>();
-                            if st.visible.load(Ordering::SeqCst) {
-                                let _ = shortcut_handle.emit("picker-escape", ());
-                            }
+                        } else if shortcut == &esc && st.visible.load(Ordering::SeqCst) {
+                            let _ = shortcut_handle.emit("picker-escape", ());
                         }
                     })
                     .build(),
             )?;
-            let _ = app.global_shortcut().register(alt_e);
+            let initial_shortcut = *app.state::<AppState>().active_hotkey.lock().unwrap();
+            let _ = app.global_shortcut().register(initial_shortcut);
 
-            let tray_menu = build_tray_menu(app.handle(), None)?;
+            let (initial_hotkey_str, saved_icon) = {
+                let state = app.state::<AppState>();
+                let cfg = state.config.lock().unwrap();
+                (cfg.hotkey.clone(), cfg.app_icon.clone())
+            };
+            let tray_menu = build_tray_menu(app.handle(), None, &initial_hotkey_str)?;
 
             let mut tray_builder = TrayIconBuilder::with_id("macmoji-tray")
                 .menu(&tray_menu)
-                .tooltip("MacMoji (Alt+E)")
+                .tooltip(format!("MacMoji ({})", initial_hotkey_str))
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "open_update" => show_picker_window_with_settings(app, true, true),
@@ -1046,13 +1211,10 @@ pub fn run() {
             }
             tray_builder.build(app)?;
 
-            let saved_icon = {
-                let state = app.state::<AppState>();
-                let cfg = state.config.lock().unwrap();
-                cfg.app_icon.clone()
-            };
             if saved_icon != "pearl" {
                 apply_app_icon(app.handle(), &saved_icon, true);
+            } else {
+                sync_tray_update_indicator(app.handle());
             }
 
             let launched_at_startup = std::env::args().any(|a| a == "--startup");

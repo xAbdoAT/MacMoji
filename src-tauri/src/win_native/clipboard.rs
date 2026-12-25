@@ -90,6 +90,10 @@ unsafe fn set_zero_dword_format(fmt: u32) {
     }
 }
 
+fn should_exclude_history_in_mode(copy_only: bool) -> bool {
+    !copy_only
+}
+
 /// Tags transient emoji writes and snapshot restores so Windows Clipboard History (Win+V) skips them.
 unsafe fn apply_clipboard_history_exclusion() {
     let (cf_hist, cf_proc) = get_history_exclusion_formats();
@@ -229,7 +233,7 @@ fn restore_clipboard_snapshot(snapshot: &[SavedClipFormat], expected_seq: u32) {
     }
 }
 
-fn write_clipboard_text(text: &str) -> Option<u32> {
+fn write_clipboard_text(text: &str, exclude_from_history: bool) -> Option<u32> {
     let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
     let bytes = wide.len() * size_of::<u16>();
 
@@ -246,7 +250,8 @@ fn write_clipboard_text(text: &str) -> Option<u32> {
                         let ok = !SetClipboardData(CF_UNICODETEXT, hmem as _).is_null();
                         if !ok {
                             GlobalFree(hmem);
-                        } else {
+                        } else if exclude_from_history {
+                            // Only Paste mode suppresses Win+V history; Copy Only keeps the copied emoji available
                             apply_clipboard_history_exclusion();
                         }
                         CloseClipboard();
@@ -345,7 +350,8 @@ pub fn paste_emoji_to_target(
             ClipCapture::Saved(items) => Some(items),
         };
 
-        let Some(our_seq) = write_clipboard_text(&emoji) else {
+        let Some(our_seq) = write_clipboard_text(&emoji, should_exclude_history_in_mode(false))
+        else {
             if let Some(snapshot) = items {
                 *CLIPBOARD_SESSION.lock().unwrap() = Some(PendingClipboardRestore {
                     snapshot,
@@ -378,6 +384,19 @@ pub fn paste_emoji_to_target(
         schedule_debounced_restore(burst_gen);
     }
     PasteOutcome::Pasted
+}
+
+pub fn copy_emoji_only_to_clipboard(emoji: String) -> PasteOutcome {
+    // Invalidate any pending Paste-mode restore timer before placing the copied emoji on the clipboard
+    RESTORE_GEN.fetch_add(1, Ordering::SeqCst);
+    let _op = CLIPBOARD_OP_LOCK.lock().unwrap();
+    *CLIPBOARD_SESSION.lock().unwrap() = None;
+
+    if write_clipboard_text(&emoji, should_exclude_history_in_mode(true)).is_some() {
+        PasteOutcome::Pasted
+    } else {
+        PasteOutcome::Aborted("Clipboard is busy — copy failed")
+    }
 }
 
 pub fn send_backspace_to_target(window: Option<WebviewWindow>, target_hwnd: isize) {
@@ -425,5 +444,11 @@ mod tests {
         )
         .is_none());
         assert!(format_priority_with_name(2, None).is_none()); // CF_BITMAP (GDI handle)
+    }
+
+    #[test]
+    fn suppresses_history_only_in_paste_mode() {
+        assert!(should_exclude_history_in_mode(false));
+        assert!(!should_exclude_history_in_mode(true));
     }
 }

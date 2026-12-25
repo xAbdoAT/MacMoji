@@ -160,8 +160,31 @@
               <div class="settings-card">
                 <div class="settings-row">
                   <div class="settings-row-text">
+                    <span class="settings-row-title">Global Hotkey</span>
+                    <span class="settings-row-sub">Shortcut to open or hide MacMoji</span>
+                  </div>
+                  <div class="hotkey-controls">
+                    <button id="hotkey-record-btn" class="hotkey-btn" type="button" title="Click and press a new shortcut">Alt + E</button>
+                    <button id="hotkey-reset-btn" class="pack-later-btn hidden" type="button" title="Reset to Alt + E">Reset</button>
+                  </div>
+                </div>
+                <div id="hotkey-error" class="settings-inline-error hidden" role="alert"></div>
+
+                <div class="settings-row">
+                  <div class="settings-row-text">
+                    <span class="settings-row-title">When Picking an Emoji</span>
+                    <span class="settings-row-sub">Paste into app or copy to clipboard</span>
+                  </div>
+                  <div class="seg-control" id="selection-mode-seg">
+                    <button type="button" class="seg-btn" data-mode="paste">Paste</button>
+                    <button type="button" class="seg-btn" data-mode="copy-only">Copy Only</button>
+                  </div>
+                </div>
+
+                <div class="settings-row">
+                  <div class="settings-row-text">
                     <span class="settings-row-title">Window Position</span>
-                    <span class="settings-row-sub">Where MacMoji opens on Alt+E</span>
+                    <span class="settings-row-sub" id="pos-hotkey-sub">Where MacMoji opens on Alt + E</span>
                   </div>
                   <div class="seg-control" id="pos-seg">
                     <button type="button" class="seg-btn" data-pos="smart">Remember</button>
@@ -181,10 +204,10 @@
                   </label>
                 </div>
 
-                <div class="settings-row">
+                <div class="settings-row" id="restore-clip-row">
                   <div class="settings-row-text">
                     <span class="settings-row-title">Restore Clipboard</span>
-                    <span class="settings-row-sub">Keep previous copied text after paste</span>
+                    <span class="settings-row-sub" id="restore-clip-sub">Keep previous copied text after paste</span>
                   </div>
                   <label class="switch">
                     <input type="checkbox" id="toggle-restore-clip" />

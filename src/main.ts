@@ -3,6 +3,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { CATEGORY_ICONS, UI_ICONS } from "./icons.ts";
+import { DEFAULT_HOTKEY, formatHotkeyDisplay, hotkeyFromKeyEvent } from "./hotkey.ts";
 import { renderReleaseNotesHtml } from "./markdown.ts";
 import { searchCatalog } from "./search.ts";
 import type {
@@ -39,8 +40,12 @@ let positionMode = "bottom-right";
 let appVersion = "1.0.0";
 let autoCheckUpdates = true;
 let notifyOnUpdate = true;
+let activeHotkey = DEFAULT_HOTKEY;
+let selectionMode: "paste" | "copy-only" = "paste";
 let updateBusy = false;
 let settingsOpen = false;
+let hotkeyRecording = false;
+let hotkeySubmitting = false;
 let ignoreScrollUntil = 0;
 
 let renderedButtons: HTMLButtonElement[] = [];
@@ -86,6 +91,13 @@ const themeSeg = document.getElementById("theme-seg") as HTMLDivElement;
 const iconSeg = document.getElementById("icon-seg") as HTMLDivElement;
 const glassSeg = document.getElementById("glass-seg") as HTMLDivElement;
 const posSeg = document.getElementById("pos-seg") as HTMLDivElement;
+const posHotkeySub = document.getElementById("pos-hotkey-sub") as HTMLSpanElement;
+const hotkeyRecordBtn = document.getElementById("hotkey-record-btn") as HTMLButtonElement;
+const hotkeyResetBtn = document.getElementById("hotkey-reset-btn") as HTMLButtonElement;
+const hotkeyErrorEl = document.getElementById("hotkey-error") as HTMLDivElement;
+const selectionModeSeg = document.getElementById("selection-mode-seg") as HTMLDivElement;
+const restoreClipRow = document.getElementById("restore-clip-row") as HTMLDivElement;
+const restoreClipSub = document.getElementById("restore-clip-sub") as HTMLSpanElement;
 const win10GlassRow = document.getElementById("win10-glass-row") as HTMLDivElement;
 const togglePreviewBar = document.getElementById("toggle-preview-bar") as HTMLInputElement;
 const toggleAlwaysOnTop = document.getElementById("toggle-always-on-top") as HTMLInputElement;
@@ -176,12 +188,38 @@ function getDisplayEmoji(item: EmojiItem): string {
 }
 
 function showToast(msg: string) {
+  toastEl.classList.remove("interactive");
   toastEl.textContent = msg;
   toastEl.classList.add("show");
   if (toastTimer !== null) window.clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => {
     toastEl.classList.remove("show");
   }, 1500);
+}
+
+function showUndoToast(msg: string, onUndo: () => void) {
+  toastEl.innerHTML = "";
+  toastEl.classList.add("interactive");
+  const label = document.createElement("span");
+  label.textContent = msg;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "toast-undo-btn";
+  btn.textContent = "Undo";
+  btn.onclick = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (toastTimer !== null) window.clearTimeout(toastTimer);
+    toastEl.classList.remove("show", "interactive");
+    onUndo();
+  };
+  toastEl.appendChild(label);
+  toastEl.appendChild(btn);
+  toastEl.classList.add("show");
+  if (toastTimer !== null) window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    toastEl.classList.remove("show", "interactive");
+  }, 4200);
 }
 
 function syncSettingsControls() {
@@ -197,6 +235,23 @@ function syncSettingsControls() {
   glassSeg.querySelectorAll<HTMLButtonElement>(".seg-btn").forEach((b) => {
     b.classList.toggle("active", (b.dataset.glass === "blur") === win10Blur);
   });
+
+  if (!hotkeyRecording) {
+    hotkeyRecordBtn.textContent = formatHotkeyDisplay(activeHotkey);
+  }
+  hotkeyRecordBtn.classList.toggle("recording", hotkeyRecording);
+  hotkeyResetBtn.classList.toggle("hidden", activeHotkey === DEFAULT_HOTKEY || hotkeyRecording);
+  posHotkeySub.textContent = `Where MacMoji opens on ${formatHotkeyDisplay(activeHotkey)}`;
+
+  selectionModeSeg.querySelectorAll<HTMLButtonElement>(".seg-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.mode === selectionMode);
+  });
+  const copyOnly = selectionMode === "copy-only";
+  restoreClipRow.classList.toggle("row-disabled", copyOnly);
+  toggleRestoreClip.disabled = copyOnly;
+  restoreClipSub.textContent = copyOnly
+    ? "Not used in Copy Only mode"
+    : "Keep previous copied text after paste";
 
   togglePreviewBar.checked = showPreviewBar;
   toggleAlwaysOnTop.checked = alwaysOnTop;
@@ -349,6 +404,12 @@ async function refreshAppUpdateStatus(force: boolean) {
 }
 
 function setSettingsOpen(open: boolean) {
+  if (!open && hotkeyRecording) {
+    stopHotkeyCapture(true);
+  }
+  if (open) {
+    setHotkeyError(null);
+  }
   settingsOpen = open;
   hideSkinPopover();
   applyVisualState();
@@ -391,7 +452,7 @@ let previewImgEl: HTMLImageElement | null = null;
 let previewGlyphEl: HTMLSpanElement | null = null;
 let lastPreviewSeq = "";
 
-function setPreview(emojiStr: string, item: EmojiItem) {
+function setPreview(emojiStr: string, item: EmojiItem, inRecent = false) {
   if (lastPreviewSeq !== emojiStr) {
     lastPreviewSeq = emojiStr;
     if (hasHdFont) {
@@ -420,8 +481,14 @@ function setPreview(emojiStr: string, item: EmojiItem) {
   previewName.textContent = item.n || "Emoji";
   const parts: string[] = [];
   if (item.s) parts.push(`:${item.s}:`);
-  if (item.v && item.v.length > 0) parts.push("Right-click for skin tone");
-  previewSub.textContent = parts.length > 0 ? parts.join(" · ") : "Click or press Enter to paste";
+  if (inRecent) {
+    parts.push("Right-click to remove");
+  } else if (item.v && item.v.length > 0) {
+    parts.push("Right-click for skin tone");
+  }
+  const verb = selectionMode === "copy-only" ? "copy" : "paste";
+  previewSub.textContent =
+    parts.length > 0 ? parts.join(" · ") : `Click or press Enter to ${verb}`;
 }
 
 function resetPreview() {
@@ -429,7 +496,8 @@ function resetPreview() {
   previewImgEl = null;
   previewGlyphEl = null;
   previewThumb.innerHTML = "";
-  previewName.textContent = "Click or Enter to paste";
+  previewName.textContent =
+    selectionMode === "copy-only" ? "Click or Enter to copy" : "Click or Enter to paste";
   previewSub.textContent = "Right-click for skin tone · Esc to close";
 }
 
@@ -726,6 +794,9 @@ async function pickEmoji(item: EmojiItem, saveSkin: boolean) {
       if (!searchInput.value.trim()) {
         refreshRecentSection();
       }
+      if (selectionMode === "copy-only") {
+        showToast(`Copied ${item.e}`);
+      }
     }
   } catch (err) {
     console.error("Failed to select emoji:", err);
@@ -773,6 +844,10 @@ function prepareAndHide(gen?: number) {
 }
 
 function handleEscapeAction() {
+  if (hotkeyRecording) {
+    stopHotkeyCapture(true);
+    return;
+  }
   const now = performance.now();
   if (now - lastEscMs < 60) return;
   lastEscMs = now;
@@ -824,7 +899,7 @@ scrollArea.addEventListener("mouseover", (ev) => {
   if (!btn) return;
   const item = (btn as HTMLButtonElement & { _emojiItem?: EmojiItem })._emojiItem;
   if (item) {
-    setPreview(btn.dataset.shown || item.e, item);
+    setPreview(btn.dataset.shown || item.e, item, Boolean(btn.closest("#cat-recent")));
   }
 });
 
@@ -840,13 +915,45 @@ scrollArea.addEventListener("click", (ev) => {
   pickEmoji({ e: cur, base, n: item.n, s: item.s, k: item.k, v: item.v }, false);
 });
 
-scrollArea.addEventListener("contextmenu", (ev) => {
+scrollArea.addEventListener("contextmenu", async (ev) => {
   const btn = (ev.target as HTMLElement | null)?.closest<HTMLButtonElement>(".emoji-btn");
   if (!btn) return;
   ev.preventDefault();
   ev.stopPropagation();
   const item = (btn as HTMLButtonElement & { _emojiItem?: EmojiItem })._emojiItem;
-  if (item && item.v && item.v.length > 0) {
+  if (!item) return;
+
+  if (btn.closest("#cat-recent")) {
+    hideSkinPopover();
+    const base = btn.dataset.base || item.base || item.e;
+    const cur = btn.dataset.shown || item.e;
+    const prevIdx = recent.findIndex(
+      (r) =>
+        (r.base || r.e).replace(/\uFE0F/g, "") === base.replace(/\uFE0F/g, "") || r.e === cur
+    );
+    if (prevIdx < 0) return;
+    const removedSnapshot = recent[prevIdx];
+    const updated = await invoke<EmojiItem[]>("remove_recent_item", {
+      base,
+      emoji: cur,
+    }).catch(() => null);
+    if (!updated) return;
+    recent = updated;
+    refreshRecentSection();
+    showUndoToast(`Removed ${cur} from Frequently Used`, async () => {
+      const restored = await invoke<EmojiItem[]>("restore_recent_item", {
+        item: removedSnapshot,
+        index: prevIdx,
+      }).catch(() => null);
+      if (restored) {
+        recent = restored;
+        refreshRecentSection();
+      }
+    });
+    return;
+  }
+
+  if (item.v && item.v.length > 0) {
     showSkinPopover(btn, item);
   }
 });
@@ -952,6 +1059,121 @@ glassSeg.querySelectorAll<HTMLButtonElement>(".seg-btn").forEach((btn) => {
     applyVisualState();
     await invoke("set_win10_blur", { enabled: win10Blur }).catch(console.error);
     showToast(win10Blur ? "Windows 10 Live Blur" : "Rounded Glass Card");
+  };
+});
+
+function setHotkeyError(message: string | null) {
+  if (message) {
+    hotkeyErrorEl.textContent = message;
+    hotkeyErrorEl.classList.remove("hidden");
+  } else {
+    hotkeyErrorEl.textContent = "";
+    hotkeyErrorEl.classList.add("hidden");
+  }
+}
+
+async function stopHotkeyCapture(restorePreviousOnBackend: boolean) {
+  if (!hotkeyRecording) return;
+  hotkeyRecording = false;
+  syncSettingsControls();
+  if (restorePreviousOnBackend) {
+    await invoke("cancel_hotkey_capture").catch(console.error);
+  }
+}
+
+hotkeyRecordBtn.onclick = async (e) => {
+  e.stopPropagation();
+  if (hotkeyRecording) {
+    await stopHotkeyCapture(true);
+    return;
+  }
+  setHotkeyError(null);
+  hotkeyRecording = true;
+  hotkeyRecordBtn.textContent = "Press shortcut...";
+  syncSettingsControls();
+  await invoke("begin_hotkey_capture").catch(console.error);
+  hotkeyRecordBtn.focus();
+};
+
+hotkeyRecordBtn.addEventListener("keydown", async (e) => {
+  if (!hotkeyRecording) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.repeat) return;
+
+  const parsed = hotkeyFromKeyEvent({
+    code: e.code,
+    ctrlKey: e.ctrlKey,
+    altKey: e.altKey,
+    shiftKey: e.shiftKey,
+    metaKey: e.metaKey,
+  });
+
+  if (parsed.status === "pending") {
+    hotkeyRecordBtn.textContent = parsed.preview;
+    return;
+  }
+
+  if (parsed.status === "cancel") {
+    await stopHotkeyCapture(true);
+    return;
+  }
+
+  if (parsed.status === "invalid") {
+    setHotkeyError(parsed.error);
+    await stopHotkeyCapture(true);
+    return;
+  }
+
+  hotkeySubmitting = true;
+  try {
+    const saved = await invoke<string>("update_hotkey", { hotkey: parsed.combo });
+    activeHotkey = saved;
+    setHotkeyError(null);
+    hotkeyRecording = false;
+    syncSettingsControls();
+    showToast(`Shortcut: ${formatHotkeyDisplay(saved)}`);
+  } catch (err) {
+    setHotkeyError(typeof err === "string" ? err : String(err));
+    hotkeyRecording = false;
+    syncSettingsControls();
+  } finally {
+    hotkeySubmitting = false;
+  }
+});
+
+hotkeyRecordBtn.addEventListener("blur", () => {
+  if (hotkeyRecording && !hotkeySubmitting) {
+    stopHotkeyCapture(true);
+  }
+});
+
+hotkeyResetBtn.onclick = async () => {
+  setHotkeyError(null);
+  if (hotkeyRecording) {
+    hotkeyRecording = false;
+  }
+  try {
+    const saved = await invoke<string>("update_hotkey", { hotkey: DEFAULT_HOTKEY });
+    activeHotkey = saved;
+    syncSettingsControls();
+    showToast(`Shortcut reset to ${formatHotkeyDisplay(saved)}`);
+  } catch (err) {
+    setHotkeyError(typeof err === "string" ? err : String(err));
+    syncSettingsControls();
+  }
+};
+
+selectionModeSeg.querySelectorAll<HTMLButtonElement>(".seg-btn").forEach((btn) => {
+  btn.onclick = async () => {
+    const mode = btn.dataset.mode === "copy-only" ? "copy-only" : "paste";
+    const saved = await invoke<"paste" | "copy-only">("set_selection_mode", { mode }).catch(
+      () => mode
+    );
+    selectionMode = saved;
+    syncSettingsControls();
+    resetPreview();
+    showToast(saved === "copy-only" ? "Copy Only Mode" : "Paste Mode");
   };
 });
 
@@ -1181,6 +1403,8 @@ async function init() {
   appVersion = data.appVersion || "1.0.0";
   autoCheckUpdates = data.autoCheckUpdates ?? true;
   notifyOnUpdate = data.notifyOnUpdate ?? true;
+  activeHotkey = data.hotkey || DEFAULT_HOTKEY;
+  selectionMode = data.selectionMode === "copy-only" ? "copy-only" : "paste";
 
   applyVisualState();
   renderSkinSwatches();
@@ -1212,7 +1436,7 @@ async function init() {
   await listen("escape-shortcut-failed", () => {
     if (!shownEscConflictToast) {
       shownEscConflictToast = true;
-      showToast("Esc hotkey is in use elsewhere — use Alt + E or × to close");
+      showToast(`Esc hotkey is in use elsewhere — use ${formatHotkeyDisplay(activeHotkey)} or × to close`);
     }
   });
 
