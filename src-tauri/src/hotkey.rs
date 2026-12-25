@@ -141,7 +141,10 @@ pub fn parse_and_validate_hotkey(raw: &str) -> Result<ParsedHotkey, String> {
             | (false, false, true, Code::KeyL | Code::Tab)
             | (true, true, false, Code::Delete)
     ) {
-        return Err(format!("{} is reserved by Windows. Choose another shortcut.", raw.trim()));
+        return Err(format!(
+            "{} is reserved by Windows. Choose another shortcut.",
+            raw.trim()
+        ));
     }
 
     let mut mods = Modifiers::empty();
@@ -182,7 +185,10 @@ mod tests {
     fn parses_default_and_normalized_combos() {
         let def = parse_and_validate_hotkey("alt+keye").unwrap();
         assert_eq!(def.canonical, "Alt+E");
-        assert_eq!(def.shortcut, Shortcut::new(Some(Modifiers::ALT), Code::KeyE));
+        assert_eq!(
+            def.shortcut,
+            Shortcut::new(Some(Modifiers::ALT), Code::KeyE)
+        );
 
         let custom = parse_and_validate_hotkey("shift + ctrl + space").unwrap();
         assert_eq!(custom.canonical, "Ctrl+Shift+Space");

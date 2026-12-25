@@ -856,7 +856,11 @@ fn remove_recent_item(state: State<'_, AppState>, base: String, emoji: String) -
 }
 
 #[tauri::command]
-fn restore_recent_item(state: State<'_, AppState>, item: EmojiItem, index: usize) -> Vec<EmojiItem> {
+fn restore_recent_item(
+    state: State<'_, AppState>,
+    item: EmojiItem,
+    index: usize,
+) -> Vec<EmojiItem> {
     let mut rec = state.recent.lock().unwrap();
     restore_recent_item_in_list(&mut rec, item, index);
     save_recent(&rec);
