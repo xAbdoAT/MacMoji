@@ -33,6 +33,7 @@ export interface InitialData {
   autoCheckUpdates: boolean;
   notifyOnUpdate: boolean;
   hotkey: string;
+  hotkeyWarning?: string | null;
   selectionMode: "paste" | "copy-only";
   isVisible?: boolean;
 }

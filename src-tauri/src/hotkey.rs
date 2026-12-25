@@ -6,6 +6,8 @@ pub const DEFAULT_HOTKEY: &str = "Alt+E";
 pub struct ParsedHotkey {
     pub shortcut: Shortcut,
     pub canonical: String,
+    pub mods: Modifiers,
+    pub code: Code,
 }
 
 fn parse_key_token(token: &str) -> Option<(Code, &'static str)> {
@@ -90,7 +92,8 @@ fn parse_key_token(token: &str) -> Option<(Code, &'static str)> {
     Some(res)
 }
 
-pub fn parse_and_validate_hotkey(raw: &str) -> Result<ParsedHotkey, String> {
+/// Parses hotkey syntax for already-saved config so valid existing shortcuts keep working across updates.
+pub fn parse_loaded_hotkey(raw: &str) -> Result<ParsedHotkey, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err("Shortcut cannot be empty.".to_string());
@@ -135,18 +138,6 @@ pub fn parse_and_validate_hotkey(raw: &str) -> Result<ParsedHotkey, String> {
         return Err("Escape is reserved to close the picker.".to_string());
     }
 
-    if matches!(
-        (has_ctrl, has_alt, has_win, code),
-        (false, true, false, Code::Tab | Code::F4)
-            | (false, false, true, Code::KeyL | Code::Tab)
-            | (true, true, false, Code::Delete)
-    ) {
-        return Err(format!(
-            "{} is reserved by Windows. Choose another shortcut.",
-            raw.trim()
-        ));
-    }
-
     let mut mods = Modifiers::empty();
     let mut parts: Vec<&str> = Vec::with_capacity(5);
     if has_ctrl {
@@ -170,7 +161,64 @@ pub fn parse_and_validate_hotkey(raw: &str) -> Result<ParsedHotkey, String> {
     Ok(ParsedHotkey {
         shortcut: Shortcut::new(Some(mods), code),
         canonical: parts.join("+"),
+        mods,
+        code,
     })
+}
+
+pub fn is_reserved_hotkey(mods: Modifiers, code: Code) -> bool {
+    if mods == Modifiers::CONTROL
+        && matches!(
+            code,
+            Code::KeyA
+                | Code::KeyC
+                | Code::KeyF
+                | Code::KeyN
+                | Code::KeyP
+                | Code::KeyS
+                | Code::KeyV
+                | Code::KeyW
+                | Code::KeyX
+                | Code::KeyY
+                | Code::KeyZ
+        )
+    {
+        return true;
+    }
+
+    if mods == Modifiers::ALT && matches!(code, Code::Tab | Code::F4) {
+        return true;
+    }
+
+    if mods == Modifiers::META
+        && matches!(
+            code,
+            Code::Tab
+                | Code::KeyD
+                | Code::KeyE
+                | Code::KeyL
+                | Code::KeyR
+                | Code::KeyV
+                | Code::Period
+                | Code::Semicolon
+        )
+    {
+        return true;
+    }
+
+    mods == (Modifiers::CONTROL | Modifiers::ALT) && code == Code::Delete
+}
+
+/// Parses and rejects reserved OS/editing combos when binding a new shortcut in Settings.
+pub fn parse_and_validate_hotkey(raw: &str) -> Result<ParsedHotkey, String> {
+    let parsed = parse_loaded_hotkey(raw)?;
+    if is_reserved_hotkey(parsed.mods, parsed.code) {
+        return Err(format!(
+            "{} is a reserved system or editing shortcut. Choose another.",
+            parsed.canonical
+        ));
+    }
+    Ok(parsed)
 }
 
 pub fn default_hotkey_parsed() -> ParsedHotkey {
@@ -197,21 +245,40 @@ mod tests {
             Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::Space)
         );
 
-        let punct = parse_and_validate_hotkey("Win+Period").unwrap();
-        assert_eq!(punct.canonical, "Win+.");
+        let shift_c = parse_and_validate_hotkey("Ctrl+Shift+C").unwrap();
+        assert_eq!(shift_c.canonical, "Ctrl+Shift+C");
     }
 
     #[test]
-    fn rejects_unmodified_or_reserved_shortcuts() {
-        assert!(parse_and_validate_hotkey("").is_err());
-        assert!(parse_and_validate_hotkey("E").is_err());
-        assert!(parse_and_validate_hotkey("Shift+E").is_err());
-        assert!(parse_and_validate_hotkey("Ctrl").is_err());
-        assert!(parse_and_validate_hotkey("Alt+Escape").is_err());
-        assert!(parse_and_validate_hotkey("Alt+F4").is_err());
-        assert!(parse_and_validate_hotkey("Alt+Tab").is_err());
-        assert!(parse_and_validate_hotkey("Win+L").is_err());
-        assert!(parse_and_validate_hotkey("Ctrl+Alt+Delete").is_err());
-        assert!(parse_and_validate_hotkey("Ctrl+A+B").is_err());
+    fn rejects_editing_and_system_reserved_shortcuts_on_rebind() {
+        for blocked in [
+            "",
+            "E",
+            "Shift+E",
+            "Ctrl",
+            "Alt+Escape",
+            "Alt+F4",
+            "Alt+Tab",
+            "Win+L",
+            "Win+V",
+            "Ctrl+Alt+Delete",
+            "Ctrl+A+B",
+            "Ctrl+C",
+            "Ctrl+V",
+            "Ctrl+X",
+            "Ctrl+A",
+            "Ctrl+Z",
+            "Ctrl+Y",
+            "Ctrl+S",
+        ] {
+            assert!(parse_and_validate_hotkey(blocked).is_err(), "{blocked} should be rejected");
+        }
+    }
+
+    #[test]
+    fn keeps_legacy_saved_custom_hotkeys_working() {
+        let legacy = parse_loaded_hotkey("Ctrl+C").unwrap();
+        assert_eq!(legacy.canonical, "Ctrl+C");
+        assert!(is_reserved_hotkey(legacy.mods, legacy.code));
     }
 }

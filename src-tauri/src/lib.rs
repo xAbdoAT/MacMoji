@@ -67,6 +67,7 @@ struct InitialData {
     auto_check_updates: bool,
     notify_on_update: bool,
     hotkey: String,
+    hotkey_warning: Option<String>,
     selection_mode: String,
     is_visible: bool,
 }
@@ -147,6 +148,15 @@ fn build_initial_data(state: &AppState) -> InitialData {
         app_version: app_updater::CURRENT_VERSION.to_string(),
         auto_check_updates: config.auto_check_updates,
         notify_on_update: config.notify_on_update,
+        hotkey_warning: hotkey::parse_loaded_hotkey(&config.hotkey)
+            .ok()
+            .filter(|p| hotkey::is_reserved_hotkey(p.mods, p.code))
+            .map(|p| {
+                format!(
+                    "{} conflicts with a standard system or editing shortcut — consider choosing another.",
+                    p.canonical
+                )
+            }),
         hotkey: config.hotkey,
         selection_mode: normalize_selection_mode(&config.selection_mode).to_string(),
         is_visible: state.visible.load(Ordering::SeqCst),
@@ -996,7 +1006,7 @@ pub fn run() {
         win_native::ensure_startup_uses_flag();
     }
 
-    let initial_hotkey = match hotkey::parse_and_validate_hotkey(&initial_cfg.hotkey) {
+    let initial_hotkey = match hotkey::parse_loaded_hotkey(&initial_cfg.hotkey) {
         Ok(parsed) => {
             if initial_cfg.hotkey != parsed.canonical {
                 initial_cfg.hotkey = parsed.canonical.clone();

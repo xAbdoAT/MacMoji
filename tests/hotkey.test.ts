@@ -82,13 +82,31 @@ describe("hotkey capture validation", () => {
     });
     assert.equal(altF4.status, "invalid");
 
-    const winL = hotkeyFromKeyEvent({
-      code: "KeyL",
-      ctrlKey: false,
+    for (const [combo, code, mods] of [
+      ["Ctrl+C", "KeyC", { ctrlKey: true, altKey: false, shiftKey: false, metaKey: false }],
+      ["Ctrl+V", "KeyV", { ctrlKey: true, altKey: false, shiftKey: false, metaKey: false }],
+      ["Ctrl+X", "KeyX", { ctrlKey: true, altKey: false, shiftKey: false, metaKey: false }],
+      ["Ctrl+A", "KeyA", { ctrlKey: true, altKey: false, shiftKey: false, metaKey: false }],
+      ["Ctrl+Z", "KeyZ", { ctrlKey: true, altKey: false, shiftKey: false, metaKey: false }],
+      ["Ctrl+Y", "KeyY", { ctrlKey: true, altKey: false, shiftKey: false, metaKey: false }],
+      ["Ctrl+S", "KeyS", { ctrlKey: true, altKey: false, shiftKey: false, metaKey: false }],
+      ["Win+V", "KeyV", { ctrlKey: false, altKey: false, shiftKey: false, metaKey: true }],
+    ] as const) {
+      const res = hotkeyFromKeyEvent({ code, ...mods });
+      assert.equal(res.status, "invalid", `${combo} should be rejected`);
+    }
+
+    const ctrlShiftC = hotkeyFromKeyEvent({
+      code: "KeyC",
+      ctrlKey: true,
       altKey: false,
-      shiftKey: false,
-      metaKey: true,
+      shiftKey: true,
+      metaKey: false,
     });
-    assert.equal(winL.status, "invalid");
+    assert.deepEqual(ctrlShiftC, {
+      status: "valid",
+      combo: "Ctrl+Shift+C",
+      display: "Ctrl + Shift + C",
+    });
   });
 });

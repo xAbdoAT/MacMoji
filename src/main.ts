@@ -41,11 +41,14 @@ let appVersion = "1.0.0";
 let autoCheckUpdates = true;
 let notifyOnUpdate = true;
 let activeHotkey = DEFAULT_HOTKEY;
+let hotkeyWarning: string | null = null;
 let selectionMode: "paste" | "copy-only" = "paste";
 let updateBusy = false;
 let settingsOpen = false;
 let hotkeyRecording = false;
 let hotkeySubmitting = false;
+let hotkeyBlurArmed = false;
+let hotkeyArmTimer: number | null = null;
 let ignoreScrollUntil = 0;
 
 let renderedButtons: HTMLButtonElement[] = [];
@@ -408,7 +411,7 @@ function setSettingsOpen(open: boolean) {
     stopHotkeyCapture(true);
   }
   if (open) {
-    setHotkeyError(null);
+    setHotkeyError(hotkeyWarning);
   }
   settingsOpen = open;
   hideSkinPopover();
@@ -1073,30 +1076,22 @@ function setHotkeyError(message: string | null) {
 }
 
 async function stopHotkeyCapture(restorePreviousOnBackend: boolean) {
+  if (hotkeyArmTimer !== null) {
+    window.clearTimeout(hotkeyArmTimer);
+    hotkeyArmTimer = null;
+  }
+  hotkeyBlurArmed = false;
   if (!hotkeyRecording) return;
   hotkeyRecording = false;
+  window.removeEventListener("keydown", handleHotkeyCaptureKeydown, true);
   syncSettingsControls();
   if (restorePreviousOnBackend) {
     await invoke("cancel_hotkey_capture").catch(console.error);
   }
 }
 
-hotkeyRecordBtn.onclick = async (e) => {
-  e.stopPropagation();
-  if (hotkeyRecording) {
-    await stopHotkeyCapture(true);
-    return;
-  }
-  setHotkeyError(null);
-  hotkeyRecording = true;
-  hotkeyRecordBtn.textContent = "Press shortcut...";
-  syncSettingsControls();
-  await invoke("begin_hotkey_capture").catch(console.error);
-  hotkeyRecordBtn.focus();
-};
-
-hotkeyRecordBtn.addEventListener("keydown", async (e) => {
-  if (!hotkeyRecording) return;
+async function handleHotkeyCaptureKeydown(e: KeyboardEvent) {
+  if (!hotkeyRecording || hotkeySubmitting) return;
   e.preventDefault();
   e.stopPropagation();
   if (e.repeat) return;
@@ -1126,24 +1121,75 @@ hotkeyRecordBtn.addEventListener("keydown", async (e) => {
   }
 
   hotkeySubmitting = true;
+  if (hotkeyArmTimer !== null) {
+    window.clearTimeout(hotkeyArmTimer);
+    hotkeyArmTimer = null;
+  }
+  hotkeyBlurArmed = false;
   try {
     const saved = await invoke<string>("update_hotkey", { hotkey: parsed.combo });
     activeHotkey = saved;
+    hotkeyWarning = null;
     setHotkeyError(null);
     hotkeyRecording = false;
+    window.removeEventListener("keydown", handleHotkeyCaptureKeydown, true);
     syncSettingsControls();
     showToast(`Shortcut: ${formatHotkeyDisplay(saved)}`);
   } catch (err) {
     setHotkeyError(typeof err === "string" ? err : String(err));
     hotkeyRecording = false;
+    window.removeEventListener("keydown", handleHotkeyCaptureKeydown, true);
     syncSettingsControls();
   } finally {
     hotkeySubmitting = false;
   }
-});
+}
+
+hotkeyRecordBtn.onclick = async (e) => {
+  e.stopPropagation();
+  if (hotkeyRecording) {
+    await stopHotkeyCapture(true);
+    return;
+  }
+  setHotkeyError(null);
+  hotkeyRecording = true;
+  hotkeyBlurArmed = false;
+  hotkeyRecordBtn.textContent = "Press shortcut...";
+  syncSettingsControls();
+  window.addEventListener("keydown", handleHotkeyCaptureKeydown, true);
+  await invoke("begin_hotkey_capture").catch(console.error);
+  if (!hotkeyRecording) return;
+  hotkeyRecordBtn.focus();
+  requestAnimationFrame(() => {
+    if (hotkeyRecording) hotkeyRecordBtn.focus();
+  });
+  hotkeyArmTimer = window.setTimeout(() => {
+    hotkeyArmTimer = null;
+    if (hotkeyRecording) hotkeyBlurArmed = true;
+  }, 220);
+};
 
 hotkeyRecordBtn.addEventListener("blur", () => {
-  if (hotkeyRecording && !hotkeySubmitting) {
+  if (
+    hotkeyRecording &&
+    hotkeyBlurArmed &&
+    !hotkeySubmitting &&
+    document.activeElement !== hotkeyRecordBtn
+  ) {
+    stopHotkeyCapture(true);
+  }
+});
+
+window.addEventListener("blur", () => {
+  if (hotkeyRecording && hotkeyBlurArmed && !hotkeySubmitting) {
+    stopHotkeyCapture(true);
+  }
+});
+
+document.addEventListener("pointerdown", (e) => {
+  if (!hotkeyRecording || !hotkeyBlurArmed || hotkeySubmitting) return;
+  const target = e.target as HTMLElement | null;
+  if (!target?.closest("#hotkey-record-btn")) {
     stopHotkeyCapture(true);
   }
 });
@@ -1151,11 +1197,12 @@ hotkeyRecordBtn.addEventListener("blur", () => {
 hotkeyResetBtn.onclick = async () => {
   setHotkeyError(null);
   if (hotkeyRecording) {
-    hotkeyRecording = false;
+    await stopHotkeyCapture(false);
   }
   try {
     const saved = await invoke<string>("update_hotkey", { hotkey: DEFAULT_HOTKEY });
     activeHotkey = saved;
+    hotkeyWarning = null;
     syncSettingsControls();
     showToast(`Shortcut reset to ${formatHotkeyDisplay(saved)}`);
   } catch (err) {
@@ -1404,6 +1451,7 @@ async function init() {
   autoCheckUpdates = data.autoCheckUpdates ?? true;
   notifyOnUpdate = data.notifyOnUpdate ?? true;
   activeHotkey = data.hotkey || DEFAULT_HOTKEY;
+  hotkeyWarning = data.hotkeyWarning ?? null;
   selectionMode = data.selectionMode === "copy-only" ? "copy-only" : "paste";
 
   applyVisualState();

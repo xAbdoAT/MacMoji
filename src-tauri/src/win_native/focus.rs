@@ -166,6 +166,7 @@ fn apply_ex_styles(hwnd: HWND, no_activate: bool, topmost: bool) {
         }
 
         let prev_topmost = (cur_ex & (WS_EX_TOPMOST as isize)) != 0;
+        let prev_toolwindow = (cur_ex & (WS_EX_TOOLWINDOW as isize)) != 0;
         if desired_ex == cur_ex && prev_topmost == topmost {
             return;
         }
@@ -173,20 +174,24 @@ fn apply_ex_styles(hwnd: HWND, no_activate: bool, topmost: bool) {
         if desired_ex != cur_ex {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired_ex);
         }
-        let insert_after = if topmost {
-            HWND_TOPMOST
-        } else {
-            HWND_NOTOPMOST
-        };
-        SetWindowPos(
-            hwnd,
-            insert_after,
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-        );
+        // Only trigger SetWindowPos(SWP_FRAMECHANGED) when z-order or WS_EX_TOOLWINDOW actually changes;
+        // toggling WS_EX_NOACTIVATE alone does not need a frame redraw and avoids acrylic flicker.
+        if prev_topmost != topmost || !prev_toolwindow {
+            let insert_after = if topmost {
+                HWND_TOPMOST
+            } else {
+                HWND_NOTOPMOST
+            };
+            SetWindowPos(
+                hwnd,
+                insert_after,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+        }
     }
 }
 
@@ -265,6 +270,7 @@ pub fn set_search_activation(window: &WebviewWindow, active: bool) {
     if active {
         record_foreground_if_target();
         force_foreground(hwnd as isize);
+        let _ = window.set_focus();
     }
 }
 

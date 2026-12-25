@@ -108,14 +108,21 @@ export function hotkeyFromKeyEvent(ev: HotkeyInputEvent): HotkeyCaptureResult {
     };
   }
 
+  const isSingleCtrl = ev.ctrlKey && !ev.altKey && !ev.shiftKey && !ev.metaKey;
+  const isSingleAlt = !ev.ctrlKey && ev.altKey && !ev.shiftKey && !ev.metaKey;
+  const isSingleWin = !ev.ctrlKey && !ev.altKey && !ev.shiftKey && ev.metaKey;
+  const reservedEditingCtrlKeys = new Set(["A", "C", "F", "N", "P", "S", "V", "W", "X", "Y", "Z"]);
+  const reservedWinKeys = new Set(["Tab", "D", "E", "L", "R", "V", ".", ";"]);
+
   if (
-    (!ev.ctrlKey && ev.altKey && !ev.metaKey && (key === "Tab" || key === "F4")) ||
-    (!ev.ctrlKey && !ev.altKey && ev.metaKey && (key === "L" || key === "Tab")) ||
-    (ev.ctrlKey && ev.altKey && !ev.metaKey && key === "Delete")
+    (isSingleCtrl && reservedEditingCtrlKeys.has(key)) ||
+    (isSingleAlt && (key === "Tab" || key === "F4")) ||
+    (isSingleWin && reservedWinKeys.has(key)) ||
+    (ev.ctrlKey && ev.altKey && !ev.shiftKey && !ev.metaKey && key === "Delete")
   ) {
     return {
       status: "invalid",
-      error: "That combination is reserved by Windows. Pick another shortcut.",
+      error: `${[ev.ctrlKey ? "Ctrl" : "", ev.altKey ? "Alt" : "", ev.metaKey ? "Win" : "", key].filter(Boolean).join("+")} is a reserved system or editing shortcut. Choose another.`,
     };
   }
 
