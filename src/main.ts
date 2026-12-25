@@ -1188,6 +1188,18 @@ async function init() {
     handleEscapeAction();
   });
 
+  let shownEscConflictToast = false;
+  await listen("escape-shortcut-failed", () => {
+    if (!shownEscConflictToast) {
+      shownEscConflictToast = true;
+      showToast("Esc hotkey is in use elsewhere — use Alt + E or × to close");
+    }
+  });
+
+  await listen<string>("paste-skipped", (event) => {
+    showToast(event.payload || "Clipboard preserved — paste skipped");
+  });
+
   await listen<string>("theme-changed", (event) => {
     isLight = event.payload === "light";
     applyVisualState();

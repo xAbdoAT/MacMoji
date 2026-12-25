@@ -9,7 +9,7 @@ mod shell;
 
 #[cfg(target_os = "windows")]
 pub use clipboard::{
-    flush_pending_clipboard_restore, paste_emoji_to_target, send_backspace_to_target,
+    flush_pending_clipboard_restore, paste_emoji_to_target, send_backspace_to_target, PasteOutcome,
 };
 #[cfg(target_os = "windows")]
 pub use focus::{
@@ -82,7 +82,20 @@ mod imp {
         0
     }
     pub fn apply_native_appearance(_window: &WebviewWindow, _is_light: bool, _win10_blur: bool) {}
-    pub fn paste_emoji_to_target(_w: Option<WebviewWindow>, _t: isize, _e: String, _r: bool) {}
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub enum PasteOutcome {
+        Pasted,
+        Aborted(&'static str),
+    }
+
+    pub fn paste_emoji_to_target(
+        _w: Option<WebviewWindow>,
+        _t: isize,
+        _e: String,
+        _r: bool,
+    ) -> PasteOutcome {
+        PasteOutcome::Pasted
+    }
     pub fn send_backspace_to_target(_w: Option<WebviewWindow>, _t: isize) {}
     pub fn is_startup_enabled() -> bool {
         false

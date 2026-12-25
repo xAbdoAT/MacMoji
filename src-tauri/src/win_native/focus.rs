@@ -13,12 +13,12 @@ use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadI
 use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, DefWindowProcW, DispatchMessageW, GetClassNameW, GetCursorPos,
-    GetForegroundWindow, GetMessageW, GetWindowLongPtrW, GetWindowThreadProcessId, IsWindow,
-    IsWindowVisible, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    GetForegroundWindow, GetMessageW, GetWindowLongPtrW, GetWindowThreadProcessId, IsIconic,
+    IsWindow, IsWindowVisible, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow,
     TranslateMessage, EVENT_SYSTEM_FOREGROUND, GWLP_WNDPROC, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOP,
     HWND_TOPMOST, MA_NOACTIVATE, MSG, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_SHOWWINDOW, SW_HIDE, SW_SHOW, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
-    WM_MOUSEACTIVATE, WNDPROC, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    SWP_SHOWWINDOW, SW_HIDE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_MOUSEACTIVATE,
+    WNDPROC, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 use windows_version::OsVersion;
 
@@ -357,7 +357,7 @@ pub fn force_foreground(hwnd_raw: isize) -> bool {
     }
     let hwnd = hwnd_raw as HWND;
     unsafe {
-        if IsWindow(hwnd) == 0 {
+        if IsWindow(hwnd) == 0 || IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
             return false;
         }
         let fg = GetForegroundWindow();
@@ -380,7 +380,6 @@ pub fn force_foreground(hwnd_raw: isize) -> bool {
             AttachThreadInput(cur_tid, target_tid, 1);
         }
 
-        ShowWindow(hwnd, SW_SHOW);
         SetForegroundWindow(hwnd);
 
         if fg_tid != 0 && fg_tid != cur_tid {

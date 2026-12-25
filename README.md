@@ -55,12 +55,12 @@ Windows' default picker (`Win + .`) steals window focus when clicked, closes sea
 
 ## Highlights
 
-- **Focus-Free Pasting** — Tracks foreground changes via Windows event hooks (`SetWinEventHook`) and sends `Ctrl + V` without activating the picker, returning focus cleanly after tray opens and optionally restoring common clipboard formats (text, HTML, RTF, `PNG`/`DIB` images, and `CF_HDROP` files up to `64 MB`) afterward with burst debouncing.
+- **Focus-Free Pasting** — Tracks foreground changes via Windows event hooks (`SetWinEventHook`) and sends `Ctrl + V` without activating the picker, returning focus cleanly after tray opens and optionally restoring common clipboard formats (text, HTML, RTF, `PNG`/`DIB` images, and `CF_HDROP` files up to `64 MB`) with burst debouncing — while tagging MacMoji's own clipboard writes so they stay out of Windows `Win + V` Clipboard History.
 - **One-Click macOS Emoji Pack** — Fetches the latest `AppleColorEmoji-Windows.ttf` release from [`samuelngs/apple-emoji-ttf`](https://github.com/samuelngs/apple-emoji-ttf), enforces SHA-256 verification before UAC installation, checks digests to avoid false updates, and reverts cleanly to `seguiemj.ttf` on demand or uninstall.
 - **Clean Windows Fallback** — Parses `C:\Windows\Fonts\seguiemj.ttf` (`cmap`, `GSUB`, and `rustybuzz` shaping) at load time so missing Unicode boxes and unrendered regional letter flags are hidden when using the default Windows font.
 - **Indexed 64px Texture Cache** — Extracts `64px` PNG strikes into `%APPDATA%\MacMoji\emoji_textures_64_v2.pak` instead of keeping a `250+ MB` font buffer resident in RAM.
 - **Skin Tones & Appearance** — Global default skin tone plus per-emoji right-click overrides persisted across restarts, Dark / Light themes, Windows 11 Acrylic and Windows 10 Glass Card / Live Blur, and switchable **Pearl** / **Smoked** tray, window, and shortcut icons.
-- **Silent Tray Launch & Idle Trim** — Starts silently in the system tray on Windows boot (`--startup`) and lowers WebView2 memory target (`SetMemoryUsageTargetLevel(LOW)`) when hidden.
+- **Silent Boot & Direct Launch** — Signing in to Windows launches MacMoji silently in the system tray (`--startup`); launching the app manually from the Start Menu, Desktop shortcut, or executable opens the picker right away so it's immediately ready, and trims WebView2 memory target (`SetMemoryUsageTargetLevel(LOW)`) when hidden.
 
 ---
 
@@ -81,7 +81,7 @@ Windows' default picker (`Win + .`) steals window focus when clicked, closes sea
 ## Install & Setup
 
 1. Download **`MacMoji_x.x.x_x64-setup.exe`** (recommended) or **`.msi`** from [**Releases**](https://github.com/xAbdoAT/MacMoji/releases/latest).
-2. Run the installer, then press <kbd>Alt</kbd> + <kbd>E</kbd>.
+2. Run the installer, or launch MacMoji anytime (launching manually opens the picker right away; Windows startup stays silent in the tray). Then toggle anywhere with <kbd>Alt</kbd> + <kbd>E</kbd>.
    - *(Note: releases are not Authenticode-signed yet — if Windows SmartScreen prompts on first run, click **More info** → **Run anyway** or verify the SHA-256 digest on the release asset.)*
 3. *(Optional)* Open **Settings** → **macOS Emoji Pack** → **Download & Install** to apply Apple Color Emoji system-wide (restart Windows when prompted for other apps to pick up the new system font).
 
@@ -153,7 +153,7 @@ npm run tauri dev     # development mode
 npm run tauri build   # release .exe and .msi installers
 ```
 
-Push a version tag (`git tag v1.0.2 && git push origin v1.0.2`) or run the workflow manually in the **Actions** tab to trigger [.github/workflows/release.yml](.github/workflows/release.yml).
+Push a version tag (`git tag v1.0.3 && git push origin v1.0.3`) or run the workflow manually in the **Actions** tab to trigger [.github/workflows/release.yml](.github/workflows/release.yml).
 
 ---
 

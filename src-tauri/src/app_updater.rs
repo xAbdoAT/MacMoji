@@ -233,13 +233,8 @@ pub fn get_cached_status(app: &AppHandle) -> AppUpdateStatus {
     s
 }
 
-pub fn check_for_updates(app: &AppHandle, force: bool) -> AppUpdateStatus {
+fn refresh_update_status(app: &AppHandle, force: bool) -> AppUpdateStatus {
     let st = app.state::<AppState>();
-    let busy = st.update_busy.load(std::sync::atomic::Ordering::SeqCst);
-    if busy {
-        return get_cached_status(app);
-    }
-
     if !force {
         let (auto_enabled, last_check, already_checked) = {
             let cfg = st.config.lock().unwrap();
@@ -284,6 +279,15 @@ pub fn check_for_updates(app: &AppHandle, force: bool) -> AppUpdateStatus {
     next_status
 }
 
+pub fn check_for_updates(app: &AppHandle, force: bool) -> AppUpdateStatus {
+    let st = app.state::<AppState>();
+    let busy = st.update_busy.load(std::sync::atomic::Ordering::SeqCst);
+    if busy {
+        return get_cached_status(app);
+    }
+    refresh_update_status(app, force)
+}
+
 pub fn download_and_install(app: AppHandle) {
     let st = app.state::<AppState>();
     if st
@@ -304,8 +308,9 @@ pub fn download_and_install(app: AppHandle) {
     }
     let _reset = BusyReset(&app);
 
-    // Always refresh release metadata right before updating so cached status never installs an older release
-    let status = check_for_updates(&app, true);
+    // Refresh release metadata directly while holding update_busy so cached status never installs an older release
+    let mut status = refresh_update_status(&app, true);
+    status.busy = true;
     if let Some(err) = &status.error {
         emit_progress(&app, "error", 0.0, 0.0, 0.0, err);
         return;
@@ -514,17 +519,8 @@ pub fn download_and_install(app: AppHandle) {
     }
 }
 
-#[cfg(target_os = "windows")]
-fn launch_silent_updater_and_exit(app: &AppHandle, installer_path: &Path) -> Result<(), String> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x08000000;
-
-    let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let bat_path = installer_path
-        .parent()
-        .unwrap_or_else(|| std::path::Path::new("."))
-        .join("run_update.cmd");
-
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn build_updater_script(installer_path: &Path, current_exe: &Path) -> String {
     let is_msi = installer_path
         .extension()
         .and_then(|e| e.to_str())
@@ -540,19 +536,35 @@ fn launch_silent_updater_and_exit(app: &AppHandle, installer_path: &Path) -> Res
         format!("\"{}\" /S /UPDATE", installer_path.to_string_lossy())
     };
 
-    let script = format!(
+    // Accept both 0 and 3010 (ERROR_SUCCESS_REBOOT_REQUIRED) as successful MSI completion
+    format!(
         "@echo off\r\n\
          timeout /t 2 /nobreak >nul\r\n\
          {}\r\n\
-         if errorlevel 1 (\r\n\
-           del \"%~f0\" >nul 2>&1\r\n\
-           exit /b 1\r\n\
-         )\r\n\
+         if %ERRORLEVEL% EQU 0 goto relaunch\r\n\
+         if %ERRORLEVEL% EQU 3010 goto relaunch\r\n\
+         del \"%~f0\" >nul 2>&1\r\n\
+         exit /b 1\r\n\
+         :relaunch\r\n\
          start \"\" \"{}\"\r\n\
          del \"%~f0\" >nul 2>&1\r\n",
         install_cmd,
         current_exe.to_string_lossy()
-    );
+    )
+}
+
+#[cfg(target_os = "windows")]
+fn launch_silent_updater_and_exit(app: &AppHandle, installer_path: &Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+    let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let bat_path = installer_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("run_update.cmd");
+
+    let script = build_updater_script(installer_path, &current_exe);
     fs::write(&bat_path, script).map_err(|e| format!("Failed to write updater helper: {}", e))?;
 
     Command::new("cmd.exe")
@@ -618,5 +630,22 @@ mod tests {
             pick_installer_asset(&assets, InstallKind::Msi).map(|a| a.name.as_str()),
             Some("MacMoji_1.0.1_x64_en-US.msi")
         );
+    }
+
+    #[test]
+    fn updater_script_supports_msi_norestart_and_3010() {
+        let msi_script = build_updater_script(
+            Path::new(r"C:\Temp\MacMoji_1.0.3_x64_en-US.msi"),
+            Path::new(r"C:\Program Files\MacMoji\macmoji.exe"),
+        );
+        assert!(msi_script.contains("/passive /norestart"));
+        assert!(msi_script.contains("EQU 3010 goto relaunch"));
+        assert!(msi_script.contains("start \"\" \"C:\\Program Files\\MacMoji\\macmoji.exe\""));
+
+        let nsis_script = build_updater_script(
+            Path::new(r"C:\Temp\MacMoji_1.0.3_x64-setup.exe"),
+            Path::new(r"C:\Users\Demo\AppData\Local\MacMoji\macmoji.exe"),
+        );
+        assert!(nsis_script.contains("/S /UPDATE"));
     }
 }

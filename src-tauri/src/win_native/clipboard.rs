@@ -2,14 +2,14 @@ use super::focus::ensure_target_focused_if_needed;
 use std::mem::{size_of, zeroed};
 use std::ptr::copy_nonoverlapping;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 use tauri::WebviewWindow;
 use windows_sys::Win32::Foundation::GlobalFree;
 use windows_sys::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData,
-    GetClipboardFormatNameW, GetClipboardSequenceNumber, OpenClipboard, SetClipboardData,
+    CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardFormatNameW,
+    GetClipboardSequenceNumber, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows_sys::Win32::System::Memory::{
     GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
@@ -33,13 +33,68 @@ struct SavedClipFormat {
     data: Vec<u8>,
 }
 
+enum ClipCapture {
+    Empty,
+    Saved(Vec<SavedClipFormat>),
+    Aborted(&'static str),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PasteOutcome {
+    Pasted,
+    Aborted(&'static str),
+}
+
 struct PendingClipboardRestore {
     snapshot: Vec<SavedClipFormat>,
     expected_seq: u32,
 }
 
 static CLIPBOARD_SESSION: Mutex<Option<PendingClipboardRestore>> = Mutex::new(None);
+static CLIPBOARD_OP_LOCK: Mutex<()> = Mutex::new(());
 static RESTORE_GEN: AtomicU64 = AtomicU64::new(0);
+static HISTORY_EXCLUSION_FORMATS: OnceLock<(u32, u32)> = OnceLock::new();
+
+fn to_wide_z(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn get_history_exclusion_formats() -> (u32, u32) {
+    *HISTORY_EXCLUSION_FORMATS.get_or_init(|| unsafe {
+        let f_hist = RegisterClipboardFormatW(to_wide_z("CanIncludeInClipboardHistory").as_ptr());
+        let f_proc = RegisterClipboardFormatW(
+            to_wide_z("ExcludeClipboardContentFromMonitorProcessing").as_ptr(),
+        );
+        (f_hist, f_proc)
+    })
+}
+
+unsafe fn set_zero_dword_format(fmt: u32) {
+    if fmt == 0 {
+        return;
+    }
+    let hmem = GlobalAlloc(GMEM_MOVEABLE, size_of::<u32>());
+    if hmem.is_null() {
+        return;
+    }
+    let ptr = GlobalLock(hmem) as *mut u32;
+    if !ptr.is_null() {
+        *ptr = 0;
+        GlobalUnlock(hmem);
+        if SetClipboardData(fmt, hmem as _).is_null() {
+            GlobalFree(hmem);
+        }
+    } else {
+        GlobalFree(hmem);
+    }
+}
+
+/// Tags transient emoji writes and snapshot restores so Windows Clipboard History (Win+V) skips them.
+unsafe fn apply_clipboard_history_exclusion() {
+    let (cf_hist, cf_proc) = get_history_exclusion_formats();
+    set_zero_dword_format(cf_hist);
+    set_zero_dword_format(cf_proc);
+}
 
 fn named_format_priority(name: &str) -> Option<u8> {
     match name {
@@ -77,12 +132,18 @@ fn get_clipboard_format_priority(fmt: u32) -> Option<u8> {
     format_priority_with_name(fmt, Some(&name))
 }
 
-fn capture_clipboard_snapshot() -> Option<Vec<SavedClipFormat>> {
+fn capture_clipboard_snapshot() -> ClipCapture {
     unsafe {
         for _ in 0..4 {
             if OpenClipboard(std::ptr::null_mut()) != 0 {
+                let first_fmt = EnumClipboardFormats(0);
+                if first_fmt == 0 {
+                    CloseClipboard();
+                    return ClipCapture::Empty;
+                }
+
                 let mut candidates: Vec<(u8, u32)> = Vec::new();
-                let mut fmt = EnumClipboardFormats(0);
+                let mut fmt = first_fmt;
                 while fmt != 0 {
                     if let Some(prio) = get_clipboard_format_priority(fmt) {
                         candidates.push((prio, fmt));
@@ -115,11 +176,15 @@ fn capture_clipboard_snapshot() -> Option<Vec<SavedClipFormat>> {
                 }
 
                 CloseClipboard();
-                return if saved.is_empty() { None } else { Some(saved) };
+                return if saved.is_empty() {
+                    ClipCapture::Aborted("Clipboard preserved — item too large or unsupported")
+                } else {
+                    ClipCapture::Saved(saved)
+                };
             }
             thread::sleep(Duration::from_millis(15));
         }
-        None
+        ClipCapture::Aborted("Clipboard is busy — paste skipped")
     }
 }
 
@@ -154,6 +219,7 @@ fn restore_clipboard_snapshot(snapshot: &[SavedClipFormat], expected_seq: u32) {
                         GlobalFree(hmem);
                     }
                 }
+                apply_clipboard_history_exclusion();
                 CloseClipboard();
                 return;
             }
@@ -179,6 +245,8 @@ fn write_clipboard_text(text: &str) -> Option<u32> {
                         let ok = !SetClipboardData(CF_UNICODETEXT, hmem as _).is_null();
                         if !ok {
                             GlobalFree(hmem);
+                        } else {
+                            apply_clipboard_history_exclusion();
                         }
                         CloseClipboard();
                         return if ok {
@@ -221,21 +289,17 @@ fn send_key_sequence(seq: &[(u16, bool)]) {
     }
 }
 
-fn schedule_debounced_restore() {
-    let gen = RESTORE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+fn schedule_debounced_restore(gen: u64) {
     thread::spawn(move || {
         thread::sleep(Duration::from_millis(CLIPBOARD_RESTORE_DEBOUNCE_MS));
         if RESTORE_GEN.load(Ordering::SeqCst) != gen {
             return;
         }
-        let pending = {
-            let mut guard = CLIPBOARD_SESSION.lock().unwrap();
-            if RESTORE_GEN.load(Ordering::SeqCst) != gen {
-                None
-            } else {
-                guard.take()
-            }
-        };
+        let _op = CLIPBOARD_OP_LOCK.lock().unwrap();
+        if RESTORE_GEN.load(Ordering::SeqCst) != gen {
+            return;
+        }
+        let pending = CLIPBOARD_SESSION.lock().unwrap().take();
         if let Some(item) = pending {
             restore_clipboard_snapshot(&item.snapshot, item.expected_seq);
         }
@@ -244,6 +308,7 @@ fn schedule_debounced_restore() {
 
 pub fn flush_pending_clipboard_restore() {
     RESTORE_GEN.fetch_add(1, Ordering::SeqCst);
+    let _op = CLIPBOARD_OP_LOCK.lock().unwrap();
     let pending = CLIPBOARD_SESSION.lock().unwrap().take();
     if let Some(item) = pending {
         restore_clipboard_snapshot(&item.snapshot, item.expected_seq);
@@ -255,28 +320,49 @@ pub fn paste_emoji_to_target(
     target_hwnd: isize,
     emoji: String,
     restore_clipboard: bool,
-) {
-    let snapshot = if restore_clipboard {
-        let cur_seq = unsafe { GetClipboardSequenceNumber() };
-        let existing = CLIPBOARD_SESSION.lock().unwrap().take();
-        match existing {
-            Some(prev) if prev.expected_seq == cur_seq => Some(prev.snapshot),
-            _ => capture_clipboard_snapshot(),
-        }
-    } else {
-        RESTORE_GEN.fetch_add(1, Ordering::SeqCst);
-        *CLIPBOARD_SESSION.lock().unwrap() = None;
-        None
-    };
+) -> PasteOutcome {
+    // Cancel any sleeping debounce timer BEFORE acquiring clipboard lock
+    let burst_gen = RESTORE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
 
-    let Some(our_seq) = write_clipboard_text(&emoji) else {
-        if let Some(items) = snapshot {
+    let saved_items = {
+        let _op = CLIPBOARD_OP_LOCK.lock().unwrap();
+        let capture = if restore_clipboard {
+            let cur_seq = unsafe { GetClipboardSequenceNumber() };
+            let existing = CLIPBOARD_SESSION.lock().unwrap().take();
+            match existing {
+                Some(prev) if prev.expected_seq == cur_seq => ClipCapture::Saved(prev.snapshot),
+                _ => capture_clipboard_snapshot(),
+            }
+        } else {
+            *CLIPBOARD_SESSION.lock().unwrap() = None;
+            ClipCapture::Empty
+        };
+
+        let items = match capture {
+            ClipCapture::Aborted(reason) => return PasteOutcome::Aborted(reason),
+            ClipCapture::Empty => None,
+            ClipCapture::Saved(items) => Some(items),
+        };
+
+        let Some(our_seq) = write_clipboard_text(&emoji) else {
+            if let Some(snapshot) = items {
+                *CLIPBOARD_SESSION.lock().unwrap() = Some(PendingClipboardRestore {
+                    snapshot,
+                    expected_seq: unsafe { GetClipboardSequenceNumber() },
+                });
+            }
+            return PasteOutcome::Aborted("Clipboard is busy — paste skipped");
+        };
+
+        if let Some(snapshot) = items {
             *CLIPBOARD_SESSION.lock().unwrap() = Some(PendingClipboardRestore {
-                snapshot: items,
-                expected_seq: unsafe { GetClipboardSequenceNumber() },
+                snapshot,
+                expected_seq: our_seq,
             });
+            true
+        } else {
+            false
         }
-        return;
     };
 
     ensure_target_focused_if_needed(window.as_ref(), target_hwnd);
@@ -287,13 +373,10 @@ pub fn paste_emoji_to_target(
         (VK_CONTROL, true),
     ]);
 
-    if let Some(items) = snapshot {
-        *CLIPBOARD_SESSION.lock().unwrap() = Some(PendingClipboardRestore {
-            snapshot: items,
-            expected_seq: our_seq,
-        });
-        schedule_debounced_restore();
+    if saved_items {
+        schedule_debounced_restore(burst_gen);
     }
+    PasteOutcome::Pasted
 }
 
 pub fn send_backspace_to_target(window: Option<WebviewWindow>, target_hwnd: isize) {
@@ -325,15 +408,18 @@ mod tests {
         ];
         formats.sort_by_key(|&(prio, id)| (prio, id));
         let ordered: Vec<u32> = formats.into_iter().map(|(_, id)| id).collect();
-        assert_eq!(
-            ordered,
-            vec![CF_UNICODETEXT, 0xC101, 0xC100, CF_DIBV5, CF_DIB]
-        );
+        assert_eq!(ordered, vec![CF_UNICODETEXT, 0xC101, 0xC100, CF_DIBV5, CF_DIB]);
     }
 
     #[test]
-    fn skips_unsupported_registered_formats() {
+    fn skips_unsupported_and_history_exclusion_formats() {
         assert!(format_priority_with_name(0xC200, Some("Chromium Web Custom MIME")).is_none());
+        assert!(format_priority_with_name(0xC201, Some("CanIncludeInClipboardHistory")).is_none());
+        assert!(format_priority_with_name(
+            0xC202,
+            Some("ExcludeClipboardContentFromMonitorProcessing")
+        )
+        .is_none());
         assert!(format_priority_with_name(2, None).is_none()); // CF_BITMAP (GDI handle)
     }
 }

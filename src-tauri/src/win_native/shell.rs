@@ -165,6 +165,22 @@ fn normalize_dir_str(raw: &str) -> String {
         .to_ascii_lowercase()
 }
 
+fn dir_matches_install_entry(
+    exe_dir_norm: &str,
+    install_loc: Option<&str>,
+    uninstall_str: Option<&str>,
+) -> bool {
+    if exe_dir_norm.is_empty() {
+        return false;
+    }
+    if install_loc.map(normalize_dir_str).as_deref() == Some(exe_dir_norm) {
+        return true;
+    }
+    uninstall_str
+        .map(|u| u.to_ascii_lowercase().contains(exe_dir_norm))
+        .unwrap_or(false)
+}
+
 fn inspect_uninstall_hive(root: HKEY, sam_extra: u32, exe_dir_norm: &str) -> Option<bool> {
     let subkey = to_wide(UNINSTALL_ROOT);
     let mut parent: HKEY = std::ptr::null_mut();
@@ -174,7 +190,6 @@ fn inspect_uninstall_hive(root: HKEY, sam_extra: u32, exe_dir_norm: &str) -> Opt
         return None;
     }
 
-    let mut fallback_msi: Option<bool> = None;
     let mut index = 0u32;
     loop {
         let mut name_buf = [0u16; 260];
@@ -217,25 +232,13 @@ fn inspect_uninstall_hive(root: HKEY, sam_extra: u32, exe_dir_norm: &str) -> Opt
             .unwrap_or(false)
         {
             let is_msi_entry = unsafe { reg_read_dword(child, "WindowsInstaller") } == Some(1);
-            let loc =
-                unsafe { reg_read_sz(child, "InstallLocation") }.map(|s| normalize_dir_str(&s));
-            let uninst =
-                unsafe { reg_read_sz(child, "UninstallString") }.map(|s| s.to_ascii_lowercase());
+            let loc = unsafe { reg_read_sz(child, "InstallLocation") };
+            let uninst = unsafe { reg_read_sz(child, "UninstallString") };
             unsafe { RegCloseKey(child) };
 
-            let matches_dir = loc.as_deref() == Some(exe_dir_norm)
-                || uninst
-                    .as_deref()
-                    .map(|u| !exe_dir_norm.is_empty() && u.contains(exe_dir_norm))
-                    .unwrap_or(false);
-            if matches_dir {
+            if dir_matches_install_entry(exe_dir_norm, loc.as_deref(), uninst.as_deref()) {
                 unsafe { RegCloseKey(parent) };
                 return Some(is_msi_entry);
-            }
-            if is_msi_entry && fallback_msi.is_none() {
-                fallback_msi = Some(true);
-            } else if !is_msi_entry {
-                fallback_msi = Some(false);
             }
         } else {
             unsafe { RegCloseKey(child) };
@@ -243,7 +246,7 @@ fn inspect_uninstall_hive(root: HKEY, sam_extra: u32, exe_dir_norm: &str) -> Opt
     }
 
     unsafe { RegCloseKey(parent) };
-    fallback_msi
+    None
 }
 
 pub fn detect_msi_install() -> bool {
@@ -269,7 +272,7 @@ pub fn detect_msi_install() -> bool {
     ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"]
         .into_iter()
         .filter_map(|v| std::env::var(v).ok())
-        .map(|p| p.to_ascii_lowercase())
+        .map(|p| normalize_dir_str(&p))
         .any(|p| !p.is_empty() && exe_dir_norm.starts_with(&p))
 }
 
@@ -337,5 +340,30 @@ pub fn update_shortcut_icons(ico_path: &Path) {
             std::ptr::null(),
             std::ptr::null(),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matches_uninstall_entries_only_for_active_directory() {
+        let exe_dir = normalize_dir_str(r"C:\Program Files\MacMoji\");
+        assert!(dir_matches_install_entry(
+            &exe_dir,
+            Some(r"C:\Program Files\MacMoji\"),
+            None
+        ));
+        assert!(!dir_matches_install_entry(
+            &exe_dir,
+            Some(r"C:\Users\Demo\AppData\Local\MacMoji"),
+            Some(r#""C:\Users\Demo\AppData\Local\MacMoji\uninstall.exe""#)
+        ));
+        assert!(dir_matches_install_entry(
+            r"d:\apps\macmoji",
+            None,
+            Some(r#""D:\Apps\MacMoji\uninstall.exe" /S"#)
+        ));
     }
 }

@@ -155,6 +155,7 @@ fn set_escape_shortcut_active(app: &AppHandle, active: bool) {
             && app.global_shortcut().register(esc).is_err()
         {
             ESC_REGISTERED.store(false, Ordering::SeqCst);
+            let _ = app.emit("escape-shortcut-failed", ());
         }
     } else if ESC_REGISTERED.swap(false, Ordering::SeqCst) {
         let _ = app.global_shortcut().unregister(esc);
@@ -657,7 +658,11 @@ fn select_emoji(
     std::thread::spawn(move || {
         let st = handle.state::<AppState>();
         let _guard = st.action_lock.lock().unwrap();
-        win_native::paste_emoji_to_target(win, target_hwnd, emoji_char, restore_clip);
+        if let win_native::PasteOutcome::Aborted(reason) =
+            win_native::paste_emoji_to_target(win, target_hwnd, emoji_char, restore_clip)
+        {
+            let _ = handle.emit("paste-skipped", reason);
+        }
     });
 
     SelectResponse {
