@@ -119,12 +119,9 @@ const pickerCard = document.getElementById("picker-card") as HTMLDivElement;
 const topbar = document.getElementById("topbar") as HTMLElement;
 const scrollArea = document.getElementById("scroll-area") as HTMLElement;
 const clipboardView = document.getElementById("clipboard-view") as HTMLElement;
-const clipFavHeader = document.getElementById("clip-fav-header") as HTMLDivElement;
 const clipBackBtn = document.getElementById("clip-back-btn") as HTMLButtonElement;
-const clipFavCount = document.getElementById("clip-fav-count") as HTMLSpanElement;
 const clipFiltersEl = document.getElementById("clip-filters") as HTMLDivElement;
 const clipFavNavBtn = document.getElementById("clip-favorites-nav-btn") as HTMLButtonElement;
-const clipFavNavBadge = document.getElementById("clip-fav-nav-badge") as HTMLSpanElement;
 const clipPausedBanner = document.getElementById("clip-paused-banner") as HTMLDivElement;
 const clipResumeBtn = document.getElementById("clip-resume-btn") as HTMLButtonElement;
 const clipboardList = document.getElementById("clipboard-list") as HTMLDivElement;
@@ -164,9 +161,11 @@ const iconSeg = document.getElementById("icon-seg") as HTMLDivElement;
 const glassSeg = document.getElementById("glass-seg") as HTMLDivElement;
 const posSeg = document.getElementById("pos-seg") as HTMLDivElement;
 const posHotkeySub = document.getElementById("pos-hotkey-sub") as HTMLSpanElement;
+const hotkeyWarnBtn = document.getElementById("hotkey-warn-btn") as HTMLButtonElement;
 const hotkeyRecordBtn = document.getElementById("hotkey-record-btn") as HTMLButtonElement;
 const hotkeyResetBtn = document.getElementById("hotkey-reset-btn") as HTMLButtonElement;
 const hotkeyErrorEl = document.getElementById("hotkey-error") as HTMLDivElement;
+const clipHotkeyWarnBtn = document.getElementById("clip-hotkey-warn-btn") as HTMLButtonElement;
 const clipHotkeyRecordBtn = document.getElementById("clip-hotkey-record-btn") as HTMLButtonElement;
 const clipHotkeyResetBtn = document.getElementById("clip-hotkey-reset-btn") as HTMLButtonElement;
 const clipHotkeyErrorEl = document.getElementById("clip-hotkey-error") as HTMLDivElement;
@@ -204,6 +203,8 @@ backBtn.innerHTML = UI_ICONS.backspace;
 settingsIconSlot.innerHTML = UI_ICONS.gear;
 closeBtn.innerHTML = UI_ICONS.close;
 packTrashBtn.innerHTML = UI_ICONS.trash;
+hotkeyWarnBtn.innerHTML = UI_ICONS.warnTriangle;
+clipHotkeyWarnBtn.innerHTML = UI_ICONS.warnTriangle;
 (document.getElementById("clip-back-icon-slot") as HTMLElement).innerHTML = UI_ICONS.chevronLeft;
 (document.getElementById("clip-fav-nav-icon") as HTMLElement).innerHTML = UI_ICONS.starFilled;
 (document.getElementById("icon-preview-smoked") as HTMLImageElement).src = smokedIconUrl;
@@ -1098,11 +1099,7 @@ function buildClipboardActions(item: ClipboardItem, extraClass = ""): HTMLDivEle
 
 function createClipListRow(item: ClipboardItem, now: number): HTMLDivElement {
   const row = document.createElement("div");
-  const hasRestBadge = Boolean(item.pinned || item.favorite);
-  row.className =
-    "clip-row" +
-    (item.kind === "link" ? " is-link" : "") +
-    (hasRestBadge ? " has-rest-badge" : "");
+  row.className = "clip-row" + (item.kind === "link" ? " is-link" : "");
   row.dataset.id = item.id;
   row.tabIndex = -1;
 
@@ -1171,8 +1168,6 @@ function createClipImageTile(item: ClipboardItem, now: number): HTMLDivElement {
   } else {
     stage.innerHTML = UI_ICONS.clipImage;
   }
-  stage.appendChild(buildClipboardActions(item, "clip-tile-actions"));
-
   const footer = document.createElement("div");
   footer.className = "clip-tile-meta";
   const metaParts = formatImageGridMeta(item, now);
@@ -1186,6 +1181,8 @@ function createClipImageTile(item: ClipboardItem, now: number): HTMLDivElement {
     timeSpan.textContent = metaParts.time;
     footer.appendChild(timeSpan);
   }
+  stage.appendChild(footer);
+  stage.appendChild(buildClipboardActions(item, "clip-tile-actions"));
 
   tile.onclick = (ev) => {
     if ((ev.target as HTMLElement | null)?.closest(".clip-action-btn")) return;
@@ -1193,7 +1190,6 @@ function createClipImageTile(item: ClipboardItem, now: number): HTMLDivElement {
   };
 
   tile.appendChild(stage);
-  tile.appendChild(footer);
   return tile;
 }
 
@@ -1202,11 +1198,8 @@ function renderClipboardView(resetScroll = false) {
   const activeFilter = getActiveClipFilter();
   const isFavPage = clipPage === "favorites";
 
-  clipFavHeader.classList.toggle("hidden", !isFavPage);
+  clipBackBtn.classList.toggle("hidden", !isFavPage);
   clipFavNavBtn.classList.toggle("hidden", isFavPage);
-  clipFavCount.textContent = `${clipFavorites.length} saved`;
-  clipFavNavBadge.textContent = String(clipFavorites.length);
-  clipFavNavBadge.classList.toggle("hidden", clipFavorites.length === 0);
 
   if (activeView === "clipboard") {
     searchInput.placeholder = isFavPage ? "Search Favorites" : "Search Clipboard";
@@ -1783,15 +1776,26 @@ glassSeg.querySelectorAll<HTMLButtonElement>(".seg-btn").forEach((btn) => {
 });
 
 function setSlotNoticeEl(slot: HotkeySlot, notice: HotkeyNotice | null) {
-  const el = slot === "clipboard" ? clipHotkeyErrorEl : hotkeyErrorEl;
-  if (notice) {
-    el.textContent = notice.message;
-    el.classList.toggle("is-warning", notice.level === "warning");
-    el.classList.remove("hidden");
+  const errEl = slot === "clipboard" ? clipHotkeyErrorEl : hotkeyErrorEl;
+  const warnBtn = slot === "clipboard" ? clipHotkeyWarnBtn : hotkeyWarnBtn;
+  if (notice?.level === "error") {
+    warnBtn.classList.add("hidden");
+    warnBtn.title = "";
+    errEl.textContent = notice.message;
+    errEl.classList.remove("is-warning", "hidden");
+  } else if (notice?.level === "warning") {
+    errEl.textContent = "";
+    errEl.classList.remove("is-warning");
+    errEl.classList.add("hidden");
+    warnBtn.title = notice.message;
+    warnBtn.setAttribute("aria-label", notice.message);
+    warnBtn.classList.remove("hidden");
   } else {
-    el.textContent = "";
-    el.classList.remove("is-warning");
-    el.classList.add("hidden");
+    warnBtn.classList.add("hidden");
+    warnBtn.title = "";
+    errEl.textContent = "";
+    errEl.classList.remove("is-warning");
+    errEl.classList.add("hidden");
   }
 }
 
@@ -1920,6 +1924,12 @@ async function handleHotkeyCaptureKeydown(e: KeyboardEvent) {
 function bindHotkeySlotControls(slot: HotkeySlot) {
   const meta = slotMeta(slot);
   const resetBtn = slot === "clipboard" ? clipHotkeyResetBtn : hotkeyResetBtn;
+  const warnBtn = slot === "clipboard" ? clipHotkeyWarnBtn : hotkeyWarnBtn;
+
+  warnBtn.onclick = (e) => {
+    e.stopPropagation();
+    if (warnBtn.title) showToast(warnBtn.title);
+  };
 
   meta.btn.onclick = async (e) => {
     e.stopPropagation();

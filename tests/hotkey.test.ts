@@ -26,8 +26,8 @@ describe("hotkey capture validation", () => {
       status: "valid",
       combo: "Alt+E",
       display: "Alt + E",
-      warning: RISKY_HOTKEY_WARNING,
     });
+    assert.equal(getHotkeyNotice("Alt+E"), null);
 
     const ctrlShiftSpace = hotkeyFromKeyEvent({
       code: "Space",
@@ -153,10 +153,12 @@ describe("hotkey capture validation", () => {
       shiftKey: false,
       metaKey: false,
     });
-    assert.equal(altV.status, "valid");
-    if (altV.status === "valid") {
-      assert.equal(altV.warning, RISKY_HOTKEY_WARNING);
-    }
+    assert.deepEqual(altV, {
+      status: "valid",
+      combo: "Alt+V",
+      display: "Alt + V",
+    });
+    assert.equal(getHotkeyNotice("Alt+V"), null);
 
     assert.equal(
       checkHotkeyConflictError("Alt+E", "Alt+E", "Global Hotkey"),

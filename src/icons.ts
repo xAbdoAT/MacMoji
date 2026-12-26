@@ -18,6 +18,7 @@ export const UI_ICONS = {
   pinOutline: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M11.8 3.2 16.8 8.2 15.6 9.4 14.8 8.6 12 11.4 12.6 13.6 11.5 14.7 5.3 8.5 6.4 7.4 8.6 8 11.4 5.2 10.6 4.4 11.8 3.2Z"/><path d="M8.4 11.6 3.6 16.4"/></svg>`,
   pinFilled: `<svg viewBox="0 0 20 20" fill="currentColor" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M11.8 3.2 16.8 8.2 15.6 9.4 14.8 8.6 12 11.4 12.6 13.6 11.5 14.7 5.3 8.5 6.4 7.4 8.6 8 11.4 5.2 10.6 4.4 11.8 3.2Z"/><path d="M8.4 11.6 3.6 16.4"/></svg>`,
   chevronLeft: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12.4 4.8 7.2 10l5.2 5.2"/></svg>`,
+  warnTriangle: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.3 2.7 16.1a1.1 1.1 0 0 0 .95 1.65h12.7a1.1 1.1 0 0 0 .95-1.65L10 3.3Z"/><path d="M10 8.2v3.7"/><circle cx="10" cy="14.5" r="0.75" fill="currentColor" stroke="none"/></svg>`,
 };
 
 export const CATEGORY_ICONS: Record<string, string> = {

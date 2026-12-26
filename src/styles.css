@@ -751,40 +751,42 @@ body[data-os="win10"][data-glass="blur"] .picker-card {
   min-height: 0;
 }
 
-.clip-fav-header {
+.clip-bar {
+  position: relative;
+  z-index: 10;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 7px 10px 5px;
+  gap: 6px;
+  padding: 7px 10px 6px;
   border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
 }
 
-.clip-fav-header.hidden,
-.clip-fav-nav-btn.hidden,
-.clip-fav-nav-badge.hidden {
+.clip-back-btn.hidden,
+.clip-fav-nav-btn.hidden {
   display: none;
 }
 
 .clip-back-btn {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--accent);
+  gap: 4px;
+  flex-shrink: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--surface-elev);
+  color: var(--text-primary);
   font-family: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  padding: 3px 8px 3px 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 9px 4px 6px;
   cursor: pointer;
-  transition: background 120ms ease, transform 90ms ease;
+  transition: background 120ms ease, border-color 120ms ease, transform 90ms ease;
 }
 
 .clip-back-btn:hover {
   background: var(--hover-bg);
+  border-color: var(--border-outer);
 }
 
 .clip-back-btn:active {
@@ -797,39 +799,17 @@ body[data-os="win10"][data-glass="blur"] .picker-card {
 }
 
 .clip-back-icon {
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  color: var(--accent);
 }
 
 .clip-back-icon svg {
-  width: 14px;
-  height: 14px;
-}
-
-.clip-fav-title {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.clip-fav-count {
-  min-width: 58px;
-  text-align: right;
-  font-size: 11px;
-  color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
-}
-
-.clip-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 10px 6px;
-  border-bottom: 1px solid var(--border-subtle);
-  flex-shrink: 0;
+  width: 13px;
+  height: 13px;
 }
 
 .clip-filters {
@@ -850,7 +830,7 @@ body[data-os="win10"][data-glass="blur"] .picker-card {
   font-family: inherit;
   font-size: 11.5px;
   font-weight: 500;
-  padding: 4px 6px;
+  padding: 4px 5px;
   cursor: pointer;
   white-space: nowrap;
   overflow: hidden;
@@ -878,7 +858,7 @@ body[data-os="win10"][data-glass="blur"] .picker-card {
 .clip-fav-nav-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   flex-shrink: 0;
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
@@ -922,13 +902,6 @@ body.light #clip-fav-nav-icon {
 #clip-fav-nav-icon svg {
   width: 12px;
   height: 12px;
-}
-
-.clip-fav-nav-badge {
-  font-size: 10px;
-  font-weight: 600;
-  color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
 }
 
 .clip-paused-banner {
@@ -998,6 +971,8 @@ body.light .clip-paused-banner {
 }
 
 .clip-section-label {
+  position: relative;
+  z-index: 1;
   padding: 4px 4px 2px;
   font-size: 11px;
   font-weight: 500;
@@ -1011,6 +986,8 @@ body.light .clip-paused-banner {
 
 .clip-row {
   position: relative;
+  overflow: hidden;
+  min-height: 52px;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1035,10 +1012,6 @@ body.light .clip-paused-banner {
 .clip-row.kb-focus {
   background: var(--accent-soft);
   border-color: var(--focus-ring);
-}
-
-.clip-row.has-rest-badge .clip-meta {
-  padding-right: 28px;
 }
 
 .clip-thumb {
@@ -1124,35 +1097,38 @@ body.light .clip-thumb {
   font-variant-numeric: tabular-nums;
 }
 
-/* Row Hover Action Strip (Pin / Star / Delete) */
+/* Unified Row & Tile Hover Action Pill (One Place, Zero Flipping) */
 .clip-actions {
   position: absolute;
   right: 7px;
   top: 50%;
   transform: translateY(-50%);
+  z-index: 6;
   display: inline-flex;
   align-items: center;
   gap: 2px;
   padding: 2px;
   border-radius: 8px;
-  border: 1px solid transparent;
-  background: transparent;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-elev-strong);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.24);
+  opacity: 0;
   pointer-events: none;
+  transition: opacity 110ms ease;
+}
+
+body.light .clip-actions {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
 }
 
 .clip-row:hover .clip-actions,
 .clip-row:focus-within .clip-actions,
-.clip-row.kb-focus .clip-actions {
-  background: var(--surface-elev-strong);
-  border-color: var(--border-subtle);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.24);
+.clip-row.kb-focus .clip-actions,
+.clip-img-tile:hover .clip-actions,
+.clip-img-tile:focus-within .clip-actions,
+.clip-img-tile.kb-focus .clip-actions {
+  opacity: 1;
   pointer-events: auto;
-}
-
-body.light .clip-row:hover .clip-actions,
-body.light .clip-row:focus-within .clip-actions,
-body.light .clip-row.kb-focus .clip-actions {
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
 }
 
 .clip-action-btn {
@@ -1162,13 +1138,12 @@ body.light .clip-row.kb-focus .clip-actions {
   border: none;
   background: transparent;
   color: var(--text-secondary);
-  display: none;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   padding: 0;
   cursor: pointer;
   flex-shrink: 0;
-  pointer-events: auto;
   transition: background 110ms ease, color 110ms ease, transform 90ms ease;
 }
 
@@ -1176,17 +1151,6 @@ body.light .clip-row.kb-focus .clip-actions {
   width: 14px;
   height: 14px;
   pointer-events: none;
-}
-
-.clip-action-btn.is-fav,
-.clip-action-btn.is-pinned {
-  display: inline-flex;
-}
-
-.clip-row:hover .clip-action-btn,
-.clip-row:focus-within .clip-action-btn,
-.clip-row.kb-focus .clip-action-btn {
-  display: inline-flex;
 }
 
 .clip-action-btn:hover {
@@ -1260,7 +1224,7 @@ body.light .clip-action-btn.is-fav {
 .clip-img-stage {
   position: relative;
   width: 100%;
-  height: 112px;
+  height: 122px;
   background: rgba(0, 0, 0, 0.24);
   display: flex;
   align-items: center;
@@ -1275,28 +1239,26 @@ body.light .clip-img-stage {
 .clip-grid-img {
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: cover;
+  object-position: center;
   display: block;
   pointer-events: none;
 }
 
-.clip-tile-actions {
-  position: absolute;
+/* Override centered transform from .clip-actions so tile pill always stays inside top-right */
+.clip-actions.clip-tile-actions {
   top: 6px;
   right: 6px;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 8px;
-  background: rgba(20, 20, 24, 0.78);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  transform: none;
+  z-index: 6;
+  background: rgba(20, 20, 24, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
 }
 
 .clip-tile-actions .clip-action-btn {
-  color: rgba(245, 245, 247, 0.85);
+  color: rgba(245, 245, 247, 0.88);
 }
 
 .clip-tile-actions .clip-action-btn:hover {
@@ -1317,28 +1279,30 @@ body.light .clip-img-stage {
   color: #ff6961;
 }
 
-/* Star button always reachable on every image tile */
-.clip-tile-actions .clip-star-btn {
-  display: inline-flex;
-}
-
-.clip-img-tile:hover .clip-tile-actions .clip-action-btn,
-.clip-img-tile:focus-within .clip-tile-actions .clip-action-btn,
-.clip-img-tile.kb-focus .clip-tile-actions .clip-action-btn {
-  display: inline-flex;
-}
-
 .clip-tile-meta {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
   gap: 6px;
-  padding: 6px 8px;
+  padding: 16px 8px 5px;
+  background: linear-gradient(
+    to top,
+    rgba(10, 10, 14, 0.86) 0%,
+    rgba(10, 10, 14, 0.48) 58%,
+    rgba(10, 10, 14, 0) 100%
+  );
+  color: rgba(255, 255, 255, 0.94);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.72);
   font-size: 10.5px;
-  color: var(--text-secondary);
-  border-top: 1px solid var(--border-subtle);
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  pointer-events: none;
 }
 
 .clip-tile-size {
@@ -1526,6 +1490,42 @@ body.light .clip-img-stage {
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+}
+
+.hotkey-warn-btn {
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 6px;
+  background: rgba(255, 214, 10, 0.14);
+  color: #ffd60a;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: help;
+  flex-shrink: 0;
+  transition: background 120ms ease;
+}
+
+body.light .hotkey-warn-btn {
+  background: rgba(255, 159, 10, 0.16);
+  color: #b26a00;
+}
+
+.hotkey-warn-btn:hover {
+  background: rgba(255, 214, 10, 0.24);
+}
+
+.hotkey-warn-btn svg {
+  width: 13px;
+  height: 13px;
+  pointer-events: none;
+}
+
+.hotkey-warn-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus-ring);
 }
 
 .hotkey-controls .hidden,

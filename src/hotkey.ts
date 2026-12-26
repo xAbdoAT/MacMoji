@@ -173,6 +173,10 @@ export function parseHotkeyString(hotkey: string): {
   return { ctrlKey, altKey, shiftKey, metaKey, key };
 }
 
+export function isDefaultHotkey(hotkey: string): boolean {
+  return areSameHotkey(hotkey, DEFAULT_HOTKEY) || areSameHotkey(hotkey, DEFAULT_CLIPBOARD_HOTKEY);
+}
+
 export function getHotkeyNotice(hotkey: string): HotkeyNotice | null {
   const parsed = parseHotkeyString(hotkey);
   if (!parsed.key || (!parsed.ctrlKey && !parsed.altKey && !parsed.metaKey)) {
@@ -184,7 +188,7 @@ export function getHotkeyNotice(hotkey: string): HotkeyNotice | null {
       message: `${hotkey} conflicts with a standard system or editing shortcut — consider choosing another.`,
     };
   }
-  if (isRiskyModifiersAndKey(parsed, parsed.key)) {
+  if (!isDefaultHotkey(hotkey) && isRiskyModifiersAndKey(parsed, parsed.key)) {
     return {
       level: "warning",
       message: RISKY_HOTKEY_WARNING,
@@ -266,7 +270,7 @@ export function hotkeyFromKeyEvent(ev: HotkeyInputEvent): HotkeyCaptureResult {
     combo,
     display: parts.join(" + "),
   };
-  if (isRiskyModifiersAndKey(ev, key)) {
+  if (!isDefaultHotkey(combo) && isRiskyModifiersAndKey(ev, key)) {
     result.warning = RISKY_HOTKEY_WARNING;
   }
   return result;

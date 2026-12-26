@@ -225,6 +225,11 @@ fn modifier_count(mods: Modifiers) -> u8 {
         + u8::from(mods.contains(Modifiers::META))
 }
 
+pub fn is_default_hotkey_combo(canonical: &str) -> bool {
+    canonical.eq_ignore_ascii_case(DEFAULT_HOTKEY)
+        || canonical.eq_ignore_ascii_case(DEFAULT_CLIPBOARD_HOTKEY)
+}
+
 pub fn is_risky_hotkey(mods: Modifiers, code: Code) -> bool {
     modifier_count(mods) == 1 && !is_reserved_hotkey(mods, code)
 }
@@ -238,7 +243,7 @@ pub fn notice_for_hotkey(mods: Modifiers, code: Code, canonical: &str) -> Option
                 canonical
             ),
         })
-    } else if is_risky_hotkey(mods, code) {
+    } else if !is_default_hotkey_combo(canonical) && is_risky_hotkey(mods, code) {
         Some(HotkeyNotice {
             level: "warning",
             message: RISKY_HOTKEY_WARNING.to_string(),
@@ -348,12 +353,20 @@ mod tests {
     }
 
     #[test]
-    fn flags_single_modifier_non_reserved_combos_as_risky() {
+    fn flags_non_default_single_modifier_combos_as_risky_and_silences_defaults() {
+        for def in ["Alt+E", "Alt+V"] {
+            let parsed = parse_and_validate_hotkey(def).unwrap();
+            assert!(!is_reserved_hotkey(parsed.mods, parsed.code));
+            assert!(is_default_hotkey_combo(&parsed.canonical));
+            let notice = notice_for_hotkey(parsed.mods, parsed.code, &parsed.canonical);
+            assert!(notice.is_none(), "default {def} must never warn");
+        }
+
         let expected = HotkeyNotice {
             level: "warning",
             message: RISKY_HOTKEY_WARNING.to_string(),
         };
-        for combo in ["Alt+Q", "Ctrl+E", "Alt+E"] {
+        for combo in ["Alt+Q", "Ctrl+E"] {
             let parsed = parse_and_validate_hotkey(combo).unwrap();
             assert!(!is_reserved_hotkey(parsed.mods, parsed.code));
             assert!(is_risky_hotkey(parsed.mods, parsed.code));

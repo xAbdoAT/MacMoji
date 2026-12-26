@@ -40,26 +40,20 @@
 
         <!-- Clipboard History List & Favorites Viewport -->
         <section id="clipboard-view" class="clipboard-view hidden" aria-label="Clipboard History">
-          <div id="clip-fav-header" class="clip-fav-header hidden">
-            <button id="clip-back-btn" class="clip-back-btn" type="button" title="Back to Clipboard History">
-              <span id="clip-back-icon-slot" class="clip-back-icon"></span>
-              <span>History</span>
-            </button>
-            <span class="clip-fav-title">Favorites</span>
-            <span id="clip-fav-count" class="clip-fav-count">0 saved</span>
-          </div>
-
           <div class="clip-bar" id="clip-bar">
+            <button id="clip-back-btn" class="clip-back-btn hidden" type="button" title="Back to Clipboard History" aria-label="Back to Clipboard History">
+              <span id="clip-back-icon-slot" class="clip-back-icon"></span>
+              <span>Favorites</span>
+            </button>
             <div class="clip-filters" id="clip-filters" role="tablist" aria-label="Clipboard Filters">
               <button type="button" class="clip-filter-btn active" data-filter="all" role="tab">All</button>
               <button type="button" class="clip-filter-btn" data-filter="text" role="tab">Text</button>
               <button type="button" class="clip-filter-btn" data-filter="link" role="tab">Links</button>
               <button type="button" class="clip-filter-btn" data-filter="image" role="tab">Images</button>
             </div>
-            <button id="clip-favorites-nav-btn" class="clip-fav-nav-btn" type="button" title="Open Favorites">
+            <button id="clip-favorites-nav-btn" class="clip-fav-nav-btn" type="button" title="Open Favorites" aria-label="Open Favorites">
               <span id="clip-fav-nav-icon"></span>
               <span>Favorites</span>
-              <span id="clip-fav-nav-badge" class="clip-fav-nav-badge hidden">0</span>
             </button>
           </div>
 
@@ -197,6 +191,7 @@
                     <span class="settings-row-sub">Shortcut to open or hide MacMoji</span>
                   </div>
                   <div class="hotkey-controls">
+                    <button id="hotkey-warn-btn" class="hotkey-warn-btn hidden" type="button" title=""></button>
                     <button id="hotkey-record-btn" class="hotkey-btn" type="button" title="Click and press a new shortcut">Alt + E</button>
                     <button id="hotkey-reset-btn" class="pack-later-btn hidden" type="button" title="Reset to Alt + E">Reset</button>
                   </div>
@@ -209,6 +204,7 @@
                     <span class="settings-row-sub">Opens directly on Clipboard tab</span>
                   </div>
                   <div class="hotkey-controls">
+                    <button id="clip-hotkey-warn-btn" class="hotkey-warn-btn hidden" type="button" title=""></button>
                     <button id="clip-hotkey-record-btn" class="hotkey-btn" type="button" title="Click and press a new shortcut">Alt + V</button>
                     <button id="clip-hotkey-reset-btn" class="pack-later-btn hidden" type="button" title="Reset to Alt + V">Reset</button>
                   </div>
