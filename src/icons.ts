@@ -15,6 +15,9 @@ export const UI_ICONS = {
   clipImage: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3.2" y="4.2" width="13.6" height="11.6" rx="2"/><circle cx="7.4" cy="8.1" r="1.15" fill="currentColor" stroke="none"/><path d="M3.8 14.3l3.6-3.4a1.1 1.1 0 0 1 1.5.03l2.2 2.15 1.8-1.6a1.1 1.1 0 0 1 1.48.03l2.4 2.3"/></svg>`,
   starOutline: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="m10 3.1 2.05 4.2 4.65.68-3.36 3.28.8 4.63L10 13.7l-4.14 2.19.8-4.63L3.3 7.98l4.65-.68L10 3.1Z"/></svg>`,
   starFilled: `<svg viewBox="0 0 20 20" fill="currentColor" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="m10 3.1 2.05 4.2 4.65.68-3.36 3.28.8 4.63L10 13.7l-4.14 2.19.8-4.63L3.3 7.98l4.65-.68L10 3.1Z"/></svg>`,
+  pinOutline: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M11.8 3.2 16.8 8.2 15.6 9.4 14.8 8.6 12 11.4 12.6 13.6 11.5 14.7 5.3 8.5 6.4 7.4 8.6 8 11.4 5.2 10.6 4.4 11.8 3.2Z"/><path d="M8.4 11.6 3.6 16.4"/></svg>`,
+  pinFilled: `<svg viewBox="0 0 20 20" fill="currentColor" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M11.8 3.2 16.8 8.2 15.6 9.4 14.8 8.6 12 11.4 12.6 13.6 11.5 14.7 5.3 8.5 6.4 7.4 8.6 8 11.4 5.2 10.6 4.4 11.8 3.2Z"/><path d="M8.4 11.6 3.6 16.4"/></svg>`,
+  chevronLeft: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12.4 4.8 7.2 10l5.2 5.2"/></svg>`,
 };
 
 export const CATEGORY_ICONS: Record<string, string> = {

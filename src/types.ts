@@ -14,7 +14,8 @@ export interface EmojiCategory {
 }
 
 export type ClipKind = "text" | "link" | "image";
-export type ClipFilter = "all" | "text" | "link" | "image" | "favorites";
+export type ClipPage = "history" | "favorites";
+export type ClipFilter = "all" | "text" | "link" | "image";
 
 export interface ClipboardItem {
   id: string;
@@ -28,6 +29,13 @@ export interface ClipboardItem {
   contentHash: string;
   createdAt: number;
   favorite: boolean;
+  pinned?: boolean;
+  pinnedAt?: number;
+}
+
+export interface FaviconReadyPayload {
+  originKey: string;
+  fileName: string | null;
 }
 
 export interface ClipboardHistoryPayload {
@@ -65,8 +73,11 @@ export interface InitialData {
   clipboardHotkey: string;
   clipboardHotkeyNotice?: { level: "error" | "warning"; message: string } | null;
   clipboardPaused: boolean;
+  fetchLinkIcons: boolean;
+  clipboardTrailingSpace: boolean;
   clipboardHistory: ClipboardItem[];
   clipboardFavorites: ClipboardItem[];
+  clipboardFavicons: Record<string, string>;
   selectionMode: "paste" | "copy-only";
   isVisible?: boolean;
 }

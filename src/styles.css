@@ -741,7 +741,7 @@ body[data-os="win10"][data-glass="blur"] .picker-card {
 }
 
 /* ==========================================================================
-   Clipboard History Tab (Filter Bar + List Rows)
+   Clipboard History & Favorites Pages (Filter Bar, List, Images 2-Col Grid)
    ========================================================================== */
 .clipboard-view {
   flex: 1;
@@ -751,13 +751,93 @@ body[data-os="win10"][data-glass="blur"] .picker-card {
   min-height: 0;
 }
 
-.clip-filters {
+.clip-fav-header {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 8px 10px 6px;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px 5px;
   border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
+}
+
+.clip-fav-header.hidden,
+.clip-fav-nav-btn.hidden,
+.clip-fav-nav-badge.hidden {
+  display: none;
+}
+
+.clip-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--accent);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 3px 8px 3px 4px;
+  cursor: pointer;
+  transition: background 120ms ease, transform 90ms ease;
+}
+
+.clip-back-btn:hover {
+  background: var(--hover-bg);
+}
+
+.clip-back-btn:active {
+  transform: scale(0.96);
+}
+
+.clip-back-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.clip-back-icon {
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.clip-back-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.clip-fav-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.clip-fav-count {
+  min-width: 58px;
+  text-align: right;
+  font-size: 11px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.clip-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px 6px;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.clip-filters {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 3px;
 }
 
 .clip-filter-btn {
@@ -768,9 +848,9 @@ body[data-os="win10"][data-glass="blur"] .picker-card {
   background: transparent;
   color: var(--text-secondary);
   font-family: inherit;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 500;
-  padding: 4px 5px;
+  padding: 4px 6px;
   cursor: pointer;
   white-space: nowrap;
   overflow: hidden;
@@ -793,6 +873,62 @@ body[data-os="win10"][data-glass="blur"] .picker-card {
 .clip-filter-btn:focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.clip-fav-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--surface-elev);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 4px 9px;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, transform 90ms ease;
+}
+
+.clip-fav-nav-btn:hover {
+  background: var(--hover-bg);
+  border-color: var(--border-outer);
+}
+
+.clip-fav-nav-btn:active {
+  transform: scale(0.96);
+}
+
+.clip-fav-nav-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+#clip-fav-nav-icon {
+  width: 12px;
+  height: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffd60a;
+}
+
+body.light #clip-fav-nav-icon {
+  color: #d98200;
+}
+
+#clip-fav-nav-icon svg {
+  width: 12px;
+  height: 12px;
+}
+
+.clip-fav-nav-badge {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
 }
 
 .clip-paused-banner {
@@ -837,7 +973,7 @@ body.light .clip-paused-banner {
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 6px 10px 10px;
+  padding: 8px 10px 10px;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -861,7 +997,20 @@ body.light .clip-paused-banner {
   background: var(--scrollbar-thumb-hover);
 }
 
+.clip-section-label {
+  padding: 4px 4px 2px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.clip-section-label:not(:first-child) {
+  margin-top: 6px;
+}
+
 .clip-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -886,6 +1035,10 @@ body.light .clip-paused-banner {
 .clip-row.kb-focus {
   background: var(--accent-soft);
   border-color: var(--focus-ring);
+}
+
+.clip-row.has-rest-badge .clip-meta {
+  padding-right: 28px;
 }
 
 .clip-thumb {
@@ -914,6 +1067,15 @@ body.light .clip-thumb {
 
 .clip-thumb.is-link {
   color: var(--accent);
+}
+
+.clip-favicon-img {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  object-fit: contain;
+  display: block;
+  pointer-events: none;
 }
 
 .clip-thumb.is-image {
@@ -959,50 +1121,233 @@ body.light .clip-thumb {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
 }
 
-.clip-star-btn {
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
+/* Row Hover Action Strip (Pin / Star / Delete) */
+.clip-actions {
+  position: absolute;
+  right: 7px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
   border: 1px solid transparent;
   background: transparent;
-  color: var(--text-tertiary);
-  display: flex;
+  pointer-events: none;
+}
+
+.clip-row:hover .clip-actions,
+.clip-row:focus-within .clip-actions,
+.clip-row.kb-focus .clip-actions {
+  background: var(--surface-elev-strong);
+  border-color: var(--border-subtle);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.24);
+  pointer-events: auto;
+}
+
+body.light .clip-row:hover .clip-actions,
+body.light .clip-row:focus-within .clip-actions,
+body.light .clip-row.kb-focus .clip-actions {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+}
+
+.clip-action-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  display: none;
   align-items: center;
   justify-content: center;
   padding: 0;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background 120ms ease, color 120ms ease, transform 100ms ease;
+  pointer-events: auto;
+  transition: background 110ms ease, color 110ms ease, transform 90ms ease;
 }
 
-.clip-star-btn svg {
-  width: 15px;
-  height: 15px;
+.clip-action-btn svg {
+  width: 14px;
+  height: 14px;
   pointer-events: none;
 }
 
-.clip-star-btn:hover {
+.clip-action-btn.is-fav,
+.clip-action-btn.is-pinned {
+  display: inline-flex;
+}
+
+.clip-row:hover .clip-action-btn,
+.clip-row:focus-within .clip-action-btn,
+.clip-row.kb-focus .clip-action-btn {
+  display: inline-flex;
+}
+
+.clip-action-btn:hover {
   background: var(--hover-bg);
   color: var(--text-primary);
 }
 
-.clip-star-btn.is-fav {
+.clip-action-btn.is-fav {
   color: #ffd60a;
 }
 
-body.light .clip-star-btn.is-fav {
+body.light .clip-action-btn.is-fav {
   color: #d98200;
 }
 
-.clip-star-btn:active {
+.clip-action-btn.is-pinned {
+  color: var(--accent);
+}
+
+.clip-del-btn:hover {
+  background: rgba(255, 69, 58, 0.16);
+  color: #ff453a;
+}
+
+.clip-action-btn:active {
   transform: scale(0.9);
 }
 
-.clip-star-btn:focus-visible {
+.clip-action-btn:focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+/* ==========================================================================
+   Images Filter 2-Column Grid
+   ========================================================================== */
+.clip-image-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+  flex-shrink: 0;
+}
+
+.clip-img-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-elev);
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color 110ms ease, background 110ms ease, transform 90ms ease;
+}
+
+.clip-img-tile:hover {
+  border-color: var(--border-outer);
+  background: var(--hover-bg);
+}
+
+.clip-img-tile:active {
+  transform: scale(0.985);
+}
+
+.clip-img-tile.kb-focus {
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.clip-img-stage {
+  position: relative;
+  width: 100%;
+  height: 112px;
+  background: rgba(0, 0, 0, 0.24);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+body.light .clip-img-stage {
+  background: rgba(0, 0, 0, 0.055);
+}
+
+.clip-grid-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  pointer-events: none;
+}
+
+.clip-tile-actions {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: rgba(20, 20, 24, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.clip-tile-actions .clip-action-btn {
+  color: rgba(245, 245, 247, 0.85);
+}
+
+.clip-tile-actions .clip-action-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.clip-tile-actions .clip-action-btn.is-fav {
+  color: #ffd60a;
+}
+
+.clip-tile-actions .clip-action-btn.is-pinned {
+  color: #409cff;
+}
+
+.clip-tile-actions .clip-del-btn:hover {
+  background: rgba(255, 69, 58, 0.24);
+  color: #ff6961;
+}
+
+/* Star button always reachable on every image tile */
+.clip-tile-actions .clip-star-btn {
+  display: inline-flex;
+}
+
+.clip-img-tile:hover .clip-tile-actions .clip-action-btn,
+.clip-img-tile:focus-within .clip-tile-actions .clip-action-btn,
+.clip-img-tile.kb-focus .clip-tile-actions .clip-action-btn {
+  display: inline-flex;
+}
+
+.clip-tile-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  border-top: 1px solid var(--border-subtle);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.clip-tile-size {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.clip-tile-time {
+  flex-shrink: 0;
 }
 
 /* ==========================================================================

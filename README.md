@@ -55,7 +55,7 @@ Windows' default picker (`Win + .`) steals window focus when clicked, closes sea
 
 ## Highlights
 
-- **Built-in Clipboard History** — Captures copied text, pure URLs (`Links`), and screenshots (`Images`) via `AddClipboardFormatListener` into local storage (`%APPDATA%\MacMoji\`) with a 100-item history cap, star-to-**Favorites** persistence, type filters, live search, pause toggle, and a dedicated shortcut (default `Alt + V`) — while keeping MacMoji's own emoji and clipboard pastes out of both MacMoji history and Windows `Win + V`.
+- **Built-in Clipboard History** — Captures copied text, pure URLs (`Links` with locally cached site favicons), and screenshots (`Images` 2-column thumbnail grid) via `AddClipboardFormatListener` into `%APPDATA%\MacMoji\` — with pinned items kept at the top of History, a dedicated **Favorites** page (`All | Text | Links | Images`), single-item delete with Undo, optional trailing space after text/link paste, pause & privacy controls, and a dedicated shortcut (default `Alt + V`) while keeping MacMoji pastes out of both MacMoji history and Windows `Win + V`.
 - **Focus-Free Pasting** — Tracks foreground changes via Windows event hooks (`SetWinEventHook`) and sends `Ctrl + V` without activating the picker, returning focus cleanly after tray opens and optionally restoring common clipboard formats (text, HTML, RTF, `PNG`/`DIB` images, and `CF_HDROP` files up to `64 MB`) with burst debouncing — while tagging MacMoji's own clipboard writes so they stay out of Windows `Win + V` Clipboard History.
 - **One-Click macOS Emoji Pack** — Fetches the latest `AppleColorEmoji-Windows.ttf` release from [`samuelngs/apple-emoji-ttf`](https://github.com/samuelngs/apple-emoji-ttf), enforces SHA-256 verification before UAC installation, checks digests to avoid false updates, and reverts cleanly to `seguiemj.ttf` on demand or uninstall.
 - **Clean Windows Fallback** — Parses `C:\Windows\Fonts\seguiemj.ttf` (`cmap`, `GSUB`, and `rustybuzz` shaping) at load time so missing Unicode boxes and unrendered regional letter flags are hidden when using the default Windows font.
@@ -72,7 +72,7 @@ Windows' default picker (`Win + .`) steals window focus when clicked, closes sea
 | Toggle picker | Customizable shortcut (default <kbd>Alt</kbd> + <kbd>E</kbd>) or tray icon click |
 | Open Clipboard tab | Customizable shortcut (default <kbd>Alt</kbd> + <kbd>V</kbd>), dock icon, or tray menu |
 | Paste / Copy emoji | <kbd>Click</kbd> or <kbd>Enter</kbd> |
-| Paste / Favorite clipboard item | <kbd>Click</kbd> or <kbd>Enter</kbd> to paste · <kbd>★</kbd> button to move to/from *Favorites* |
+| Paste / Manage clipboard item | <kbd>Click</kbd> or <kbd>Enter</kbd> to paste · Hover actions for **Pin**, **Star**, and **Delete** (with Undo) |
 | Skin-tone menu / Remove recent | <kbd>Right-click</kbd> (or <kbd>Shift</kbd> + <kbd>Enter</kbd> on main grid; right-click removes item in *Frequently Used*) |
 | Backspace in target app | <kbd>⌫</kbd> button or <kbd>Backspace</kbd> (with empty search) |
 | Search by name or `:shortcode:` | Click the search bar and type |
@@ -94,9 +94,9 @@ Windows' default picker (`Win + .`) steals window focus when clicked, closes sea
 <br />
 
 - **App binaries:** `%LOCALAPPDATA%\MacMoji\` (NSIS `.exe` installer) or `%ProgramFiles%\MacMoji\` (`.msi` installer)
-- **User data &amp; cache:** `%APPDATA%\MacMoji\` (`config.json`, `recent.json`, `skin_prefs.json`, `clipboard_history.json`, `clipboard/`, `emoji_textures_64_v2.pak`)
+- **User data &amp; cache:** `%APPDATA%\MacMoji\` (`config.json`, `recent.json`, `skin_prefs.json`, `clipboard_history.json`, `clipboard/`, `favicons/`, `emoji_textures_64_v2.pak`)
 - **Reverting to Windows defaults:** Click the trash icon next to **Installed** in Settings, or uninstall MacMoji — the uninstaller automatically restores `Segoe UI Emoji (TrueType)` to `seguiemj.ttf` while preserving your font on in-place app updates (`/UPDATE`).
-- **Network privacy:** Zero telemetry or analytics. Network calls only occur when checking or downloading `samuelngs/apple-emoji-ttf` or `xAbdoAT/MacMoji` releases from GitHub.
+- **Network privacy:** Zero telemetry or analytics. Network calls only occur when checking or downloading `samuelngs/apple-emoji-ttf` or `xAbdoAT/MacMoji` releases from GitHub, or fetching site favicons for copied links (can be disabled anytime under **Fetch Link Icons** in Settings).
 - **Measured footprint (Windows 10 x64, `v1.0.0`):**
   - Installer (`MacMoji_1.0.0_x64-setup.exe`): `2.36 MB`
   - `macmoji.exe` (Rust backend): `~6.6 MB` private (`1.1 MB` working set idle in tray; `~46 MB` active)

@@ -38,14 +38,29 @@
         <!-- Scrollable Emoji Viewport -->
         <main id="scroll-area" class="scroll-area" tabindex="-1"></main>
 
-        <!-- Clipboard History List Viewport -->
+        <!-- Clipboard History List & Favorites Viewport -->
         <section id="clipboard-view" class="clipboard-view hidden" aria-label="Clipboard History">
-          <div class="clip-filters" id="clip-filters" role="tablist" aria-label="Clipboard Filters">
-            <button type="button" class="clip-filter-btn active" data-filter="all" role="tab">All</button>
-            <button type="button" class="clip-filter-btn" data-filter="text" role="tab">Text</button>
-            <button type="button" class="clip-filter-btn" data-filter="link" role="tab">Links</button>
-            <button type="button" class="clip-filter-btn" data-filter="image" role="tab">Images</button>
-            <button type="button" class="clip-filter-btn" data-filter="favorites" role="tab">Favorites</button>
+          <div id="clip-fav-header" class="clip-fav-header hidden">
+            <button id="clip-back-btn" class="clip-back-btn" type="button" title="Back to Clipboard History">
+              <span id="clip-back-icon-slot" class="clip-back-icon"></span>
+              <span>History</span>
+            </button>
+            <span class="clip-fav-title">Favorites</span>
+            <span id="clip-fav-count" class="clip-fav-count">0 saved</span>
+          </div>
+
+          <div class="clip-bar" id="clip-bar">
+            <div class="clip-filters" id="clip-filters" role="tablist" aria-label="Clipboard Filters">
+              <button type="button" class="clip-filter-btn active" data-filter="all" role="tab">All</button>
+              <button type="button" class="clip-filter-btn" data-filter="text" role="tab">Text</button>
+              <button type="button" class="clip-filter-btn" data-filter="link" role="tab">Links</button>
+              <button type="button" class="clip-filter-btn" data-filter="image" role="tab">Images</button>
+            </div>
+            <button id="clip-favorites-nav-btn" class="clip-fav-nav-btn" type="button" title="Open Favorites">
+              <span id="clip-fav-nav-icon"></span>
+              <span>Favorites</span>
+              <span id="clip-fav-nav-badge" class="clip-fav-nav-badge hidden">0</span>
+            </button>
           </div>
 
           <div id="clip-paused-banner" class="clip-paused-banner hidden">
@@ -264,8 +279,30 @@
               <div class="settings-card">
                 <div class="settings-row">
                   <div class="settings-row-text">
+                    <span class="settings-row-title">Add Space After Clipboard Paste</span>
+                    <span class="settings-row-sub">Appends a space when pasting text or links</span>
+                  </div>
+                  <label class="switch">
+                    <input type="checkbox" id="toggle-clip-trailing-space" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+
+                <div class="settings-row">
+                  <div class="settings-row-text">
+                    <span class="settings-row-title">Fetch Link Icons</span>
+                    <span class="settings-row-sub">Show site favicons on copied links</span>
+                  </div>
+                  <label class="switch">
+                    <input type="checkbox" id="toggle-fetch-favicons" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+
+                <div class="settings-row">
+                  <div class="settings-row-text">
                     <span class="settings-row-title">Pause Clipboard Watching</span>
-                    <span class="settings-row-sub">Saved locally only — keeps Favorites untouched</span>
+                    <span class="settings-row-sub">Saved locally only — keeps Favorites &amp; Pins</span>
                   </div>
                   <label class="switch">
                     <input type="checkbox" id="toggle-clip-paused" />
@@ -332,7 +369,7 @@
             <div class="settings-group">
               <div class="settings-card">
                 <button id="clear-clip-history-btn" class="settings-danger-btn" type="button">
-                  Clear Clipboard History (Keeps Favorites)
+                  Clear Clipboard History (Keeps Favorites &amp; Pins)
                 </button>
                 <button id="clear-recent-btn" class="settings-danger-btn" type="button">
                   Clear Frequently Used Emojis

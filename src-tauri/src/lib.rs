@@ -1,6 +1,7 @@
 mod app_updater;
 mod clip_history;
 mod clip_image;
+mod favicon;
 mod font_engine;
 mod font_pack;
 mod hotkey;
@@ -9,9 +10,12 @@ mod win_native;
 
 use app_updater::AppUpdateStatus;
 use clip_history::{
-    add_text_entry, clear_non_favorite_history, clipboard_assets_dir, delete_asset_files,
-    is_safe_asset_name, load_clipboard_store, now_unix_ms, save_clipboard_store,
-    toggle_favorite_item, write_image_to_store, ClipKind, ClipboardHistoryPayload, ClipboardItem,
+    add_text_entry, classify_clipboard_text, clear_non_favorite_history, clipboard_assets_dir,
+    delete_asset_files, format_clipboard_paste_text, is_safe_asset_name, load_clipboard_store,
+    now_unix_ms, read_item_asset_bytes, remove_clipboard_item_from_store,
+    restore_clipboard_item_in_store, restore_deleted_asset_bytes, save_clipboard_store,
+    toggle_favorite_item, toggle_pin_item, write_image_to_store, ClipKind, ClipboardHistoryPayload,
+    ClipboardItem, DeletedClipRecord,
 };
 use font_engine::FontEngine;
 use font_pack::FontPackStatus;
@@ -35,6 +39,7 @@ pub struct AppState {
     pub font: RwLock<Arc<FontEngine>>,
     pub recent: Mutex<Vec<EmojiItem>>,
     pub clipboard_store: Mutex<ClipboardHistoryPayload>,
+    pub clipboard_trash: Mutex<Vec<DeletedClipRecord>>,
     pub skin_prefs: Mutex<HashMap<String, String>>,
     pub config: Mutex<AppConfig>,
     pub prev_hwnd: AtomicIsize,
@@ -82,8 +87,11 @@ struct InitialData {
     clipboard_hotkey: String,
     clipboard_hotkey_notice: Option<hotkey::HotkeyNotice>,
     clipboard_paused: bool,
+    fetch_link_icons: bool,
+    clipboard_trailing_space: bool,
     clipboard_history: Vec<ClipboardItem>,
     clipboard_favorites: Vec<ClipboardItem>,
+    clipboard_favicons: HashMap<String, String>,
     selection_mode: String,
     is_visible: bool,
 }
@@ -151,6 +159,12 @@ fn build_initial_data(state: &AppState) -> InitialData {
         cfg.clone()
     };
 
+    let clipboard_favicons = if config.fetch_link_icons {
+        favicon::cached_favicons_snapshot()
+    } else {
+        HashMap::new()
+    };
+
     InitialData {
         categories: font.categories.clone(),
         recent,
@@ -186,8 +200,11 @@ fn build_initial_data(state: &AppState) -> InitialData {
             .and_then(|p| hotkey::notice_for_hotkey(p.mods, p.code, &p.canonical)),
         clipboard_hotkey: config.clipboard_hotkey,
         clipboard_paused: config.clipboard_paused,
+        fetch_link_icons: config.fetch_link_icons,
+        clipboard_trailing_space: config.clipboard_trailing_space,
         clipboard_history: clip_store.history,
         clipboard_favorites: clip_store.favorites,
+        clipboard_favicons,
         selection_mode: normalize_selection_mode(&config.selection_mode).to_string(),
         is_visible: state.visible.load(Ordering::SeqCst),
     }
@@ -1171,20 +1188,150 @@ fn set_clipboard_paused(state: State<'_, AppState>, paused: bool) -> bool {
 }
 
 #[tauri::command]
+fn toggle_clipboard_pin(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<ClipboardHistoryPayload, String> {
+    let (snapshot, orphaned) = {
+        let mut store = state.clipboard_store.lock().unwrap();
+        let Some((_pinned, orphaned)) = toggle_pin_item(&mut store, &id, now_unix_ms()) else {
+            return Err("Clipboard item not found".to_string());
+        };
+        save_clipboard_store(&store);
+        (store.clone(), orphaned)
+    };
+    delete_asset_files(&orphaned);
+    let _ = app.emit("clipboard-history-changed", snapshot.clone());
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn delete_clipboard_item(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<ClipboardHistoryPayload, String> {
+    let (snapshot, assets, record) = {
+        let mut store = state.clipboard_store.lock().unwrap();
+        let Some((item, from_favorites, index, assets)) =
+            remove_clipboard_item_from_store(&mut store, &id)
+        else {
+            return Err("Clipboard item not found".to_string());
+        };
+        let (img_bytes, thumb_bytes) = read_item_asset_bytes(&item);
+        save_clipboard_store(&store);
+        (
+            store.clone(),
+            assets,
+            DeletedClipRecord {
+                item,
+                from_favorites,
+                index,
+                img_bytes,
+                thumb_bytes,
+            },
+        )
+    };
+
+    delete_asset_files(&assets);
+    {
+        let mut trash = state.clipboard_trash.lock().unwrap();
+        trash.retain(|r| r.item.id != record.item.id);
+        if trash.len() >= 20 {
+            trash.remove(0);
+        }
+        trash.push(record);
+    }
+    let _ = app.emit("clipboard-history-changed", snapshot.clone());
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn restore_deleted_clipboard_item(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<ClipboardHistoryPayload, String> {
+    let record = {
+        let mut trash = state.clipboard_trash.lock().unwrap();
+        let pos = trash
+            .iter()
+            .rposition(|r| r.item.id == id)
+            .ok_or_else(|| "Deleted item is no longer available to undo".to_string())?;
+        trash.remove(pos)
+    };
+
+    if !restore_deleted_asset_bytes(&record) {
+        return Err("Failed to restore clipboard image bytes".to_string());
+    }
+
+    let (snapshot, orphaned) = {
+        let mut store = state.clipboard_store.lock().unwrap();
+        let orphaned = restore_clipboard_item_in_store(
+            &mut store,
+            record.item,
+            record.from_favorites,
+            record.index,
+        );
+        save_clipboard_store(&store);
+        (store.clone(), orphaned)
+    };
+    delete_asset_files(&orphaned);
+    let _ = app.emit("clipboard-history-changed", snapshot.clone());
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn clear_clipboard_undo(state: State<'_, AppState>) {
+    state.clipboard_trash.lock().unwrap().clear();
+}
+
+#[tauri::command]
+fn set_fetch_link_icons(state: State<'_, AppState>, enabled: bool) -> bool {
+    let mut cfg = state.config.lock().unwrap();
+    cfg.fetch_link_icons = enabled;
+    save_config(&cfg);
+    enabled
+}
+
+#[tauri::command]
+fn set_clipboard_trailing_space(state: State<'_, AppState>, enabled: bool) -> bool {
+    let mut cfg = state.config.lock().unwrap();
+    cfg.clipboard_trailing_space = enabled;
+    save_config(&cfg);
+    enabled
+}
+
+#[tauri::command]
+fn resolve_link_favicons(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    urls: Vec<String>,
+) -> HashMap<String, String> {
+    if !state.config.lock().unwrap().fetch_link_icons {
+        return HashMap::new();
+    }
+    favicon::enqueue_or_get_favicons(&app, &urls)
+}
+
+#[tauri::command]
 fn paste_clipboard_item(app: AppHandle, state: State<'_, AppState>, id: String) {
     enum ClipPastePayload {
         Text(String),
         Image(Vec<u8>),
     }
 
-    let found = {
+    let (found, restore_clip, trailing_space) = {
         let store = state.clipboard_store.lock().unwrap();
-        store
+        let item = store
             .favorites
             .iter()
             .chain(store.history.iter())
             .find(|i| i.id == id)
-            .cloned()
+            .cloned();
+        let cfg = state.config.lock().unwrap();
+        (item, cfg.restore_clipboard, cfg.clipboard_trailing_space)
     };
     let Some(item) = found else {
         return;
@@ -1192,7 +1339,7 @@ fn paste_clipboard_item(app: AppHandle, state: State<'_, AppState>, id: String) 
 
     let payload = match item.kind {
         ClipKind::Text | ClipKind::Link => match item.text {
-            Some(t) => ClipPastePayload::Text(t),
+            Some(t) => ClipPastePayload::Text(format_clipboard_paste_text(&t, trailing_space)),
             None => return,
         },
         ClipKind::Image => match item.image_file.as_deref().filter(|n| is_safe_asset_name(n)) {
@@ -1203,8 +1350,6 @@ fn paste_clipboard_item(app: AppHandle, state: State<'_, AppState>, id: String) 
             None => return,
         },
     };
-
-    let restore_clip = state.config.lock().unwrap().restore_clipboard;
     let target_hwnd = state.prev_hwnd.load(Ordering::SeqCst);
     let win = app.get_webview_window("main");
     let handle = app.clone();
@@ -1313,6 +1458,7 @@ pub fn run() {
         font: RwLock::new(font_engine),
         recent: Mutex::new(initial_recent),
         clipboard_store: Mutex::new(initial_clip_store),
+        clipboard_trash: Mutex::new(Vec::new()),
         skin_prefs: Mutex::new(load_skin_prefs()),
         config: Mutex::new(initial_cfg),
         prev_hwnd: AtomicIsize::new(0),
@@ -1402,6 +1548,24 @@ pub fn run() {
                 .body(Vec::new())
                 .unwrap()
         })
+        .register_uri_scheme_protocol("favicon", |_ctx, request| {
+            let raw_name = request.uri().path().trim_start_matches('/').to_string();
+            if let Some((mime, bytes)) = favicon::read_cached_favicon_bytes(&raw_name) {
+                return tauri::http::Response::builder()
+                    .status(200)
+                    .header("Content-Type", mime)
+                    .header("X-Content-Type-Options", "nosniff")
+                    .header("Cache-Control", "public, max-age=31536000, immutable")
+                    .header("Access-Control-Allow-Origin", "*")
+                    .body(bytes)
+                    .unwrap();
+            }
+            tauri::http::Response::builder()
+                .status(404)
+                .header("Access-Control-Allow-Origin", "*")
+                .body(Vec::new())
+                .unwrap()
+        })
         .invoke_handler(tauri::generate_handler![
             get_initial_data,
             reload_font,
@@ -1437,8 +1601,15 @@ pub fn run() {
             set_active_view,
             get_clipboard_history,
             toggle_clipboard_favorite,
+            toggle_clipboard_pin,
+            delete_clipboard_item,
+            restore_deleted_clipboard_item,
+            clear_clipboard_undo,
             clear_clipboard_history,
             set_clipboard_paused,
+            set_fetch_link_icons,
+            set_clipboard_trailing_space,
+            resolve_link_favicons,
             paste_clipboard_item,
             set_search_active,
             hide_picker,
@@ -1492,10 +1663,15 @@ pub fn run() {
             win_native::start_clipboard_watcher(initial_clipboard_paused, move |captured| {
                 let now_ms = now_unix_ms();
                 let st = clip_watch_handle.state::<AppState>();
+                let mut warm_link: Option<String> = None;
                 let result = {
                     let mut store = st.clipboard_store.lock().unwrap();
                     let orphaned = match captured {
                         win_native::CapturedClipboard::Text(text, seq) => {
+                            let classified = classify_clipboard_text(&text);
+                            if let Some((ClipKind::Link, clean_url)) = classified {
+                                warm_link = Some(clean_url);
+                            }
                             add_text_entry(&mut store, &text, now_ms, seq as u64)
                         }
                         win_native::CapturedClipboard::Image(prepared, seq) => {
@@ -1510,6 +1686,12 @@ pub fn run() {
                 if let Some((snapshot, orphaned)) = result {
                     delete_asset_files(&orphaned);
                     let _ = clip_watch_handle.emit("clipboard-history-changed", snapshot);
+                    if let Some(link_url) = warm_link {
+                        if st.config.lock().unwrap().fetch_link_icons {
+                            let _ =
+                                favicon::enqueue_or_get_favicons(&clip_watch_handle, &[link_url]);
+                        }
+                    }
                 }
             });
 

@@ -40,6 +40,10 @@ pub struct ClipboardItem {
     pub created_at: u64,
     #[serde(default)]
     pub favorite: bool,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_at: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -49,6 +53,14 @@ pub struct ClipboardHistoryPayload {
     pub history: Vec<ClipboardItem>,
     #[serde(default)]
     pub favorites: Vec<ClipboardItem>,
+}
+
+pub struct DeletedClipRecord {
+    pub item: ClipboardItem,
+    pub from_favorites: bool,
+    pub index: usize,
+    pub img_bytes: Option<Vec<u8>>,
+    pub thumb_bytes: Option<Vec<u8>>,
 }
 
 pub fn clipboard_assets_dir() -> PathBuf {
@@ -111,6 +123,14 @@ pub fn classify_clipboard_text(raw: &str) -> Option<(ClipKind, String)> {
     }
 }
 
+pub fn format_clipboard_paste_text(text: &str, add_trailing_space: bool) -> String {
+    if add_trailing_space && !text.is_empty() && !text.ends_with(char::is_whitespace) {
+        format!("{text} ")
+    } else {
+        text.to_string()
+    }
+}
+
 fn collect_item_asset_names(item: &ClipboardItem, out: &mut Vec<String>) {
     if let Some(img) = &item.image_file {
         out.push(img.clone());
@@ -120,11 +140,34 @@ fn collect_item_asset_names(item: &ClipboardItem, out: &mut Vec<String>) {
     }
 }
 
+pub fn sort_history(history: &mut [ClipboardItem]) {
+    history.sort_by(|a, b| match (a.pinned, b.pinned) {
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        (true, true) => {
+            let ap = a.pinned_at.unwrap_or(a.created_at);
+            let bp = b.pinned_at.unwrap_or(b.created_at);
+            bp.cmp(&ap).then_with(|| b.created_at.cmp(&a.created_at))
+        }
+        (false, false) => b.created_at.cmp(&a.created_at),
+    });
+}
+
+pub fn sort_favorites(favorites: &mut [ClipboardItem]) {
+    favorites.sort_by_key(|a| std::cmp::Reverse(a.created_at));
+}
+
 fn trim_history_to_cap(history: &mut Vec<ClipboardItem>) -> Vec<String> {
+    sort_history(history);
     let mut removed = Vec::new();
-    while history.len() > MAX_HISTORY_ITEMS {
-        if let Some(evicted) = history.pop() {
+    let mut unpinned_count = history.iter().filter(|i| !i.pinned).count();
+    while unpinned_count > MAX_HISTORY_ITEMS {
+        if let Some(idx) = history.iter().rposition(|i| !i.pinned) {
+            let evicted = history.remove(idx);
             collect_item_asset_names(&evicted, &mut removed);
+            unpinned_count -= 1;
+        } else {
+            break;
         }
     }
     removed
@@ -146,18 +189,19 @@ pub fn add_text_entry(
         .position(|i| i.kind == kind && i.content_hash == content_hash)
     {
         store.favorites[pos].created_at = now_ms;
+        sort_favorites(&mut store.favorites);
         return Some(Vec::new());
     }
 
-    let mut orphaned = Vec::new();
-    store.history.retain(|i| {
-        if i.kind == kind && i.content_hash == content_hash {
-            collect_item_asset_names(i, &mut orphaned);
-            false
-        } else {
-            true
-        }
-    });
+    if let Some(pos) = store
+        .history
+        .iter()
+        .position(|i| i.kind == kind && i.content_hash == content_hash)
+    {
+        store.history[pos].created_at = now_ms;
+        sort_history(&mut store.history);
+        return Some(Vec::new());
+    }
 
     let short_hash: String = content_hash.chars().take(10).collect();
     store.history.insert(
@@ -174,11 +218,12 @@ pub fn add_text_entry(
             content_hash,
             created_at: now_ms,
             favorite: false,
+            pinned: false,
+            pinned_at: None,
         },
     );
 
-    orphaned.extend(trim_history_to_cap(&mut store.history));
-    Some(orphaned)
+    Some(trim_history_to_cap(&mut store.history))
 }
 
 pub fn add_image_entry<F>(
@@ -197,6 +242,7 @@ where
         .position(|i| i.kind == ClipKind::Image && i.content_hash == prepared.sha256)
     {
         store.favorites[pos].created_at = now_ms;
+        sort_favorites(&mut store.favorites);
         return Some(Vec::new());
     }
 
@@ -205,9 +251,8 @@ where
         .iter()
         .position(|i| i.kind == ClipKind::Image && i.content_hash == prepared.sha256)
     {
-        let mut existing = store.history.remove(pos);
-        existing.created_at = now_ms;
-        store.history.insert(0, existing);
+        store.history[pos].created_at = now_ms;
+        sort_history(&mut store.history);
         return Some(Vec::new());
     }
 
@@ -238,6 +283,8 @@ where
             content_hash: prepared.sha256,
             created_at: now_ms,
             favorite: false,
+            pinned: false,
+            pinned_at: None,
         },
     );
 
@@ -251,20 +298,19 @@ pub fn toggle_favorite_item(
     if let Some(pos) = store.history.iter().position(|i| i.id == id) {
         let mut item = store.history.remove(pos);
         item.favorite = true;
+        item.pinned = false;
+        item.pinned_at = None;
         store.favorites.insert(0, item);
+        sort_favorites(&mut store.favorites);
         return Some((true, Vec::new()));
     }
 
     if let Some(pos) = store.favorites.iter().position(|i| i.id == id) {
         let mut item = store.favorites.remove(pos);
         item.favorite = false;
-        let insert_idx = store
-            .history
-            .iter()
-            .position(|h| h.created_at < item.created_at)
-            .unwrap_or(store.history.len())
-            .min(MAX_HISTORY_ITEMS - 1);
-        store.history.insert(insert_idx, item);
+        item.pinned = false;
+        item.pinned_at = None;
+        store.history.push(item);
         let orphaned = trim_history_to_cap(&mut store.history);
         return Some((false, orphaned));
     }
@@ -272,11 +318,110 @@ pub fn toggle_favorite_item(
     None
 }
 
+pub fn toggle_pin_item(
+    store: &mut ClipboardHistoryPayload,
+    id: &str,
+    now_ms: u64,
+) -> Option<(bool, Vec<String>)> {
+    let pos = store.history.iter().position(|i| i.id == id)?;
+    let next_pinned = !store.history[pos].pinned;
+    store.history[pos].pinned = next_pinned;
+    store.history[pos].pinned_at = if next_pinned { Some(now_ms) } else { None };
+    let orphaned = trim_history_to_cap(&mut store.history);
+    Some((next_pinned, orphaned))
+}
+
+pub fn remove_clipboard_item_from_store(
+    store: &mut ClipboardHistoryPayload,
+    id: &str,
+) -> Option<(ClipboardItem, bool, usize, Vec<String>)> {
+    if let Some(pos) = store.favorites.iter().position(|i| i.id == id) {
+        let item = store.favorites.remove(pos);
+        let mut assets = Vec::new();
+        collect_item_asset_names(&item, &mut assets);
+        return Some((item, true, pos, assets));
+    }
+
+    if let Some(pos) = store.history.iter().position(|i| i.id == id) {
+        let item = store.history.remove(pos);
+        let mut assets = Vec::new();
+        collect_item_asset_names(&item, &mut assets);
+        return Some((item, false, pos, assets));
+    }
+
+    None
+}
+
+pub fn restore_clipboard_item_in_store(
+    store: &mut ClipboardHistoryPayload,
+    mut item: ClipboardItem,
+    to_favorites: bool,
+    _index: usize,
+) -> Vec<String> {
+    store.history.retain(|i| i.id != item.id);
+    store.favorites.retain(|i| i.id != item.id);
+
+    if to_favorites {
+        item.favorite = true;
+        item.pinned = false;
+        item.pinned_at = None;
+        store.favorites.push(item);
+        sort_favorites(&mut store.favorites);
+        Vec::new()
+    } else {
+        item.favorite = false;
+        store.history.push(item);
+        trim_history_to_cap(&mut store.history)
+    }
+}
+
+pub fn read_item_asset_bytes(item: &ClipboardItem) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
+    let dir = clipboard_assets_dir();
+    let img_bytes = item
+        .image_file
+        .as_deref()
+        .filter(|n| is_safe_asset_name(n))
+        .and_then(|n| fs::read(dir.join(n)).ok());
+    let thumb_bytes = item
+        .thumb_file
+        .as_deref()
+        .filter(|n| is_safe_asset_name(n))
+        .and_then(|n| fs::read(dir.join(n)).ok());
+    (img_bytes, thumb_bytes)
+}
+
+pub fn restore_deleted_asset_bytes(record: &DeletedClipRecord) -> bool {
+    if record.item.kind != ClipKind::Image {
+        return true;
+    }
+    let dir = clipboard_assets_dir();
+    if fs::create_dir_all(&dir).is_err() {
+        return false;
+    }
+    if let (Some(name), Some(bytes)) = (&record.item.image_file, &record.img_bytes) {
+        if !is_safe_asset_name(name) || fs::write(dir.join(name), bytes).is_err() {
+            return false;
+        }
+    }
+    if let (Some(name), Some(bytes)) = (&record.item.thumb_file, &record.thumb_bytes) {
+        if !is_safe_asset_name(name) || fs::write(dir.join(name), bytes).is_err() {
+            return false;
+        }
+    }
+    true
+}
+
 pub fn clear_non_favorite_history(store: &mut ClipboardHistoryPayload) -> Vec<String> {
     let mut orphaned = Vec::new();
-    for item in store.history.drain(..) {
-        collect_item_asset_names(&item, &mut orphaned);
-    }
+    store.history.retain(|item| {
+        if item.pinned {
+            true
+        } else {
+            collect_item_asset_names(item, &mut orphaned);
+            false
+        }
+    });
+    sort_history(&mut store.history);
     orphaned
 }
 
@@ -331,10 +476,16 @@ pub fn load_clipboard_store() -> ClipboardHistoryPayload {
     };
     for item in &mut payload.history {
         item.favorite = false;
+        if !item.pinned {
+            item.pinned_at = None;
+        }
     }
     for item in &mut payload.favorites {
         item.favorite = true;
+        item.pinned = false;
+        item.pinned_at = None;
     }
+    sort_favorites(&mut payload.favorites);
     let orphaned = trim_history_to_cap(&mut payload.history);
     delete_asset_files(&orphaned);
     cleanup_orphaned_assets(&payload);
@@ -412,6 +563,18 @@ mod tests {
     }
 
     #[test]
+    fn trailing_space_only_appends_when_enabled_and_not_already_whitespace() {
+        assert_eq!(
+            format_clipboard_paste_text("https://example.com", true),
+            "https://example.com "
+        );
+        assert_eq!(format_clipboard_paste_text("hello", true), "hello ");
+        assert_eq!(format_clipboard_paste_text("hello ", true), "hello ");
+        assert_eq!(format_clipboard_paste_text("line\n", true), "line\n");
+        assert_eq!(format_clipboard_paste_text("hello", false), "hello");
+    }
+
+    #[test]
     fn favorites_move_between_history_and_favorites_and_survive_clear_and_cap() {
         let mut store = ClipboardHistoryPayload::default();
         add_text_entry(&mut store, "pinned quote", 1000, 1).unwrap();
@@ -442,7 +605,97 @@ mod tests {
     }
 
     #[test]
-    fn image_cap_evicts_oldest_and_returns_orphans_while_keeping_favorites() {
+    fn pinned_items_stay_at_top_newest_pinned_first_and_survive_cap_and_clear() {
+        let mut store = ClipboardHistoryPayload::default();
+        add_text_entry(&mut store, "first", 100, 1).unwrap();
+        add_text_entry(&mut store, "second", 200, 2).unwrap();
+        add_text_entry(&mut store, "third", 300, 3).unwrap();
+
+        let first_id = store
+            .history
+            .iter()
+            .find(|i| i.text.as_deref() == Some("first"))
+            .unwrap()
+            .id
+            .clone();
+        let second_id = store
+            .history
+            .iter()
+            .find(|i| i.text.as_deref() == Some("second"))
+            .unwrap()
+            .id
+            .clone();
+
+        assert!(toggle_pin_item(&mut store, &first_id, 500).unwrap().0);
+        assert!(toggle_pin_item(&mut store, &second_id, 600).unwrap().0);
+
+        // Newest pinned appears first, unpinned sorted newest created_at after
+        assert_eq!(store.history[0].text.as_deref(), Some("second"));
+        assert_eq!(store.history[1].text.as_deref(), Some("first"));
+        assert_eq!(store.history[2].text.as_deref(), Some("third"));
+
+        for i in 0..105 {
+            add_text_entry(&mut store, &format!("fill-{i}"), 1000 + i as u64, i as u64);
+        }
+        assert_eq!(store.history.len(), MAX_HISTORY_ITEMS + 2);
+        assert_eq!(store.history[0].text.as_deref(), Some("second"));
+        assert_eq!(store.history[1].text.as_deref(), Some("first"));
+
+        clear_non_favorite_history(&mut store);
+        assert_eq!(store.history.len(), 2);
+        assert_eq!(store.history[0].text.as_deref(), Some("second"));
+        assert_eq!(store.history[1].text.as_deref(), Some("first"));
+
+        // Re-copying a pinned item preserves its pinned status
+        add_text_entry(&mut store, "first", 9000, 9).unwrap();
+        assert!(
+            store
+                .history
+                .iter()
+                .find(|i| i.text.as_deref() == Some("first"))
+                .unwrap()
+                .pinned
+        );
+
+        // Unpinning returns item to normal created_at position
+        let unpinned_first = toggle_pin_item(&mut store, &first_id, 9500);
+        assert!(!unpinned_first.unwrap().0);
+        assert_eq!(store.history[0].text.as_deref(), Some("second"));
+        assert_eq!(store.history[1].text.as_deref(), Some("first"));
+        assert!(!store.history[1].pinned);
+    }
+
+    #[test]
+    fn single_item_delete_and_restore_works_for_history_and_favorites() {
+        let mut store = ClipboardHistoryPayload::default();
+        add_text_entry(&mut store, "alpha", 100, 1).unwrap();
+        add_text_entry(&mut store, "beta", 200, 2).unwrap();
+        let beta_id = store.history[0].id.clone();
+
+        let (removed, from_favs, idx, _) =
+            remove_clipboard_item_from_store(&mut store, &beta_id).unwrap();
+        assert!(!from_favs);
+        assert_eq!(store.history.len(), 1);
+
+        restore_clipboard_item_in_store(&mut store, removed, from_favs, idx);
+        assert_eq!(store.history.len(), 2);
+        assert_eq!(store.history[0].text.as_deref(), Some("beta"));
+
+        // Favorite and delete from Favorites, then restore
+        toggle_favorite_item(&mut store, &beta_id).unwrap();
+        let (removed_fav, was_fav, fav_idx, _) =
+            remove_clipboard_item_from_store(&mut store, &beta_id).unwrap();
+        assert!(was_fav);
+        assert!(store.favorites.is_empty());
+
+        restore_clipboard_item_in_store(&mut store, removed_fav, was_fav, fav_idx);
+        assert_eq!(store.favorites.len(), 1);
+        assert_eq!(store.favorites[0].id, beta_id);
+        assert!(store.favorites[0].favorite);
+    }
+
+    #[test]
+    fn image_cap_evicts_oldest_and_returns_orphans_while_keeping_favorites_and_pins() {
         let mut store = ClipboardHistoryPayload::default();
         let make_img = |tag: u8| PreparedClipboardImage {
             png_bytes: vec![tag; 64],
@@ -457,15 +710,21 @@ mod tests {
         let fav_id = store.history[0].id.clone();
         toggle_favorite_item(&mut store, &fav_id).unwrap();
 
+        add_image_entry(&mut store, make_img(250), 150, 1, write_ok);
+        let pin_id = store.history[0].id.clone();
+        toggle_pin_item(&mut store, &pin_id, 160).unwrap();
+
         for i in 1..=101u8 {
             add_image_entry(&mut store, make_img(i), 200 + i as u64, i as u64, write_ok);
         }
-        assert_eq!(store.history.len(), MAX_HISTORY_ITEMS);
+        assert_eq!(store.history.len(), MAX_HISTORY_ITEMS + 1);
         assert_eq!(store.favorites.len(), 1);
+        assert!(store.history[0].pinned);
 
         let orphans = clear_non_favorite_history(&mut store);
         assert_eq!(orphans.len(), MAX_HISTORY_ITEMS * 2);
-        assert!(store.history.is_empty());
+        assert_eq!(store.history.len(), 1);
+        assert!(store.history[0].pinned);
         assert_eq!(store.favorites.len(), 1);
     }
 }

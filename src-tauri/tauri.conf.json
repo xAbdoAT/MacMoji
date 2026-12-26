@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "MacMoji",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "identifier": "com.xabdoat.macmoji",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -29,7 +29,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' emoji: http://emoji.localhost https://emoji.localhost clipboard: http://clipboard.localhost https://clipboard.localhost data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self';"
+      "csp": "default-src 'self'; img-src 'self' emoji: http://emoji.localhost https://emoji.localhost clipboard: http://clipboard.localhost https://clipboard.localhost favicon: http://favicon.localhost https://favicon.localhost data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self';"
     }
   },
   "bundle": {

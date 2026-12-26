@@ -65,6 +65,10 @@ pub struct AppConfig {
     pub clipboard_hotkey: String,
     #[serde(default)]
     pub clipboard_paused: bool,
+    #[serde(default = "default_true")]
+    pub fetch_link_icons: bool,
+    #[serde(default = "default_true")]
+    pub clipboard_trailing_space: bool,
     #[serde(default = "default_selection_mode")]
     pub selection_mode: String, // "paste" | "copy-only"
     #[serde(default = "default_position_mode")]
@@ -125,6 +129,8 @@ impl Default for AppConfig {
             hotkey: default_hotkey(),
             clipboard_hotkey: default_clipboard_hotkey(),
             clipboard_paused: false,
+            fetch_link_icons: true,
+            clipboard_trailing_space: true,
             selection_mode: default_selection_mode(),
             position_mode: default_position_mode(),
             last_x: None,
@@ -302,6 +308,8 @@ mod tests {
         assert_eq!(cfg.hotkey, "Alt+E");
         assert_eq!(cfg.clipboard_hotkey, "Alt+V");
         assert!(!cfg.clipboard_paused);
+        assert!(cfg.fetch_link_icons);
+        assert!(cfg.clipboard_trailing_space);
         assert_eq!(cfg.selection_mode, "paste");
     }
 
@@ -315,6 +323,8 @@ mod tests {
         assert_eq!(cfg.hotkey, "Alt+E");
         assert_eq!(cfg.clipboard_hotkey, "Alt+V");
         assert!(!cfg.clipboard_paused);
+        assert!(cfg.fetch_link_icons);
+        assert!(cfg.clipboard_trailing_space);
         assert_eq!(cfg.selection_mode, "paste");
         assert!(cfg.auto_check_updates);
         assert!(cfg.notify_on_update);
